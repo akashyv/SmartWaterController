@@ -118,8 +118,8 @@ bool Sensors::begin()
     pinMode(ohTop.pin, INPUT);
     pinMode(ohMiddle.pin, INPUT);
 
-    pinMode(ugTop.pin, INPUT);
-    pinMode(ugMiddle.pin, INPUT);
+    pinMode(ugTop.pin, INPUT_PULLUP);
+    pinMode(ugMiddle.pin, INPUT_PULLUP);
 
     ohTop.rawState = digitalRead(ohTop.pin) == LOW;
     ohTop.stableState = ohTop.rawState;

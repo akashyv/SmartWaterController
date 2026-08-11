@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 #include "display.h"
 #include "rtcmanager.h"
@@ -8,6 +10,18 @@
 #include "encoder.h"
 #include "municipalcontroller.h"
 #include "settingsmanager.h"
+
+//==================================================
+// Wi-Fi diagnostics
+//==================================================
+
+static const char *WIFI_AP_NAME =
+    "SmartWaterController";
+
+static const char *WIFI_AP_PASSWORD =
+    "its12345";
+
+static WebServer diagnosticServer(80);
 
 //==================================================
 // UI screens
@@ -234,6 +248,108 @@ static const char *tankStateText(
     }
 }
 
+static void handleDiagnosticPage()
+{
+    const DateTime now = rtcManager.now();
+
+    char timeText[16];
+    snprintf(
+        timeText,
+        sizeof(timeText),
+        "%02u:%02u:%02u",
+        now.hour(),
+        now.minute(),
+        now.second());
+
+    const TankState ohState =
+        sensors.getOHState();
+
+    const TankState ugState =
+        sensors.getUGState();
+
+    const bool sensorFault =
+        ohState == TankState::FAULT ||
+        ugState == TankState::FAULT;
+
+    String page;
+    page.reserve(1800);
+
+    page += F("<!DOCTYPE html><html><head>");
+    page += F("<meta name='viewport' content='width=device-width,initial-scale=1'>");
+    page += F("<meta http-equiv='refresh' content='2'>");
+    page += F("<title>Smart Water Controller</title>");
+    page += F("<style>body{font-family:Arial,sans-serif;max-width:520px;margin:30px auto;padding:0 18px;background:#f4f6f8;color:#222}.card{background:white;padding:18px;border-radius:12px;margin-bottom:14px;box-shadow:0 2px 8px #0001}h2{margin-top:0}.row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #eee}.row:last-child{border-bottom:0}.ok{font-weight:bold}.fault{font-weight:bold}</style>");
+    page += F("</head><body>");
+
+    page += F("<div class='card'><h2>Smart Water Controller</h2>");
+    page += F("<div class='row'><span>Mode</span><b>");
+    page += manualModeActive ? "MANUAL" : "AUTO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>RTC</span><b>");
+    page += timeText;
+    page += F("</b></div></div>");
+
+    page += F("<div class='card'><h3>Tanks</h3>");
+    page += F("<div class='row'><span>OH Tank</span><b>");
+    page += tankStateText(ohState);
+    page += F("</b></div>");
+    page += F("<div class='row'><span>UG Tank</span><b>");
+    page += tankStateText(ugState);
+    page += F("</b></div></div>");
+
+    page += F("<div class='card'><h3>Relays</h3>");
+    page += F("<div class='row'><span>Municipal</span><b>");
+    page += relayManager.isMunicipalOn() ? "ON" : "OFF";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Main OH</span><b>");
+    page += relayManager.isMainPumpOn() ? "ON" : "OFF";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Backup</span><b>");
+    page += relayManager.isBackupPumpOn() ? "ON" : "OFF";
+    page += F("</b></div></div>");
+
+    page += F("<div class='card'><div class='row'><span>System</span><b class='");
+    page += sensorFault ? "fault" : "ok";
+    page += F("'>");
+    page += sensorFault ? "SENSOR FAULT" : "SYSTEM OK";
+    page += F("</b></div></div>");
+
+    page += F("</body></html>");
+
+    diagnosticServer.send(
+        200,
+        "text/html",
+        page);
+}
+
+static void startWifiDiagnostics()
+{
+    WiFi.mode(WIFI_AP);
+
+    const bool started =
+        WiFi.softAP(
+            WIFI_AP_NAME,
+            WIFI_AP_PASSWORD);
+
+    if (!started)
+    {
+        Serial.println("WiFi diagnostics : FAILED");
+        return;
+    }
+
+    diagnosticServer.on(
+        "/",
+        handleDiagnosticPage);
+
+    diagnosticServer.begin();
+
+    Serial.println("WiFi diagnostics : OK");
+    Serial.print("WiFi name        : ");
+    Serial.println(WIFI_AP_NAME);
+    Serial.print("WiFi IP          : ");
+    Serial.println(WiFi.softAPIP());
+}
+
 static void printComponentStatus(
     const char *component,
     bool success)
@@ -450,6 +566,12 @@ void setup()
     {
         relayManager.allOff();
     }
+
+    //--------------------------------------------------
+    // Wi-Fi diagnostic hotspot
+    //--------------------------------------------------
+
+    startWifiDiagnostics();
 
     //--------------------------------------------------
     // Final startup summary
@@ -1838,6 +1960,10 @@ void loop()
     encoderManager.update();
 
     updateOperatingMode();
+
+    // Keep the read-only diagnostic web page responsive
+    // in both AUTO and MANUAL modes.
+    diagnosticServer.handleClient();
 
     //--------------------------------------------------
     // MANUAL mode
