@@ -1,0 +1,66 @@
+#ifndef SETTINGS_MANAGER_H
+#define SETTINGS_MANAGER_H
+
+#include <Arduino.h>
+#include "config.h"
+
+constexpr uint8_t
+    MAX_SAVED_MUNICIPAL_SCHEDULES = 6;
+
+class SettingsManager
+{
+public:
+    bool begin();
+
+    uint8_t getScheduleCount() const;
+
+    const MunicipalSchedule &getSchedule(
+        uint8_t index) const;
+
+    bool setSchedule(
+        uint8_t index,
+        const MunicipalSchedule &schedule);
+
+    bool addSchedule(
+        const MunicipalSchedule &schedule);
+
+    bool deleteSchedule(
+        uint8_t index);
+
+    bool saveSchedules();
+
+    void printSchedules() const;
+
+    uint16_t getOHRuntimeMinutes() const;
+
+    uint16_t getMunicipalRuntimeMinutes() const;
+
+    bool setOHRuntimeMinutes(
+        uint16_t minutes);
+
+    bool setMunicipalRuntimeMinutes(
+        uint16_t minutes);
+
+    bool saveRuntimeLimits();
+
+private:
+    MunicipalSchedule schedules[
+        MAX_SAVED_MUNICIPAL_SCHEDULES];
+
+    uint8_t scheduleCount = 0;
+
+    uint16_t ohRuntimeMinutes = 90;
+
+    uint16_t municipalRuntimeMinutes = 90;
+
+    bool loadSchedules();
+
+    bool loadRuntimeLimits();
+
+    bool isScheduleValid(
+        const MunicipalSchedule &schedule) const;
+};
+
+extern SettingsManager settingsManager;
+
+#endif
