@@ -271,8 +271,52 @@ static void handleDiagnosticPage()
         ohState == TankState::FAULT ||
         ugState == TankState::FAULT;
 
+    const bool ohRuntimeLock =
+        controller.isOHTimeoutLocked();
+
+    const bool ugRefillRequired =
+        controller.isUGRefillRequired();
+
+    const bool municipalRuntimeLock =
+        municipalController.isRuntimeLocked();
+
+    const bool municipalFaultLock =
+        municipalController.isFaultLocked();
+
+    const int8_t activeSchedule =
+        municipalController.getActiveScheduleIndex();
+
+    const bool anyLockOrFault =
+        sensorFault ||
+        ohRuntimeLock ||
+        municipalRuntimeLock ||
+        municipalFaultLock;
+
+    String systemStatus;
+
+    if (sensorFault)
+    {
+        systemStatus = "SENSOR FAULT";
+    }
+    else if (ohRuntimeLock)
+    {
+        systemStatus = "OH RUNTIME LOCK";
+    }
+    else if (municipalFaultLock)
+    {
+        systemStatus = "MUNICIPAL FAULT LOCK";
+    }
+    else if (municipalRuntimeLock)
+    {
+        systemStatus = "MUNICIPAL RUNTIME LOCK";
+    }
+    else
+    {
+        systemStatus = "SYSTEM OK";
+    }
+
     String page;
-    page.reserve(1800);
+    page.reserve(2600);
 
     page += F("<!DOCTYPE html><html><head>");
     page += F("<meta name='viewport' content='width=device-width,initial-scale=1'>");
@@ -297,6 +341,20 @@ static void handleDiagnosticPage()
     page += tankStateText(ugState);
     page += F("</b></div></div>");
 
+    page += F("<div class='card'><h3>Sensors</h3>");
+    page += F("<div class='row'><span>OH Middle</span><b>");
+    page += sensors.isOHMiddleWet() ? "WET" : "DRY";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>OH Top</span><b>");
+    page += sensors.isOHTopWet() ? "WET" : "DRY";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>UG Middle</span><b>");
+    page += sensors.isUGMiddleWet() ? "WET" : "DRY";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>UG Top</span><b>");
+    page += sensors.isUGTopWet() ? "WET" : "DRY";
+    page += F("</b></div></div>");
+
     page += F("<div class='card'><h3>Relays</h3>");
     page += F("<div class='row'><span>Municipal</span><b>");
     page += relayManager.isMunicipalOn() ? "ON" : "OFF";
@@ -308,10 +366,40 @@ static void handleDiagnosticPage()
     page += relayManager.isBackupPumpOn() ? "ON" : "OFF";
     page += F("</b></div></div>");
 
+    page += F("<div class='card'><h3>Controller Status</h3>");
+    page += F("<div class='row'><span>OH Filling</span><b>");
+    page += controller.isFillingOH() ? "YES" : "NO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>OH Runtime Lock</span><b>");
+    page += ohRuntimeLock ? "YES" : "NO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>UG Refill Required</span><b>");
+    page += ugRefillRequired ? "YES" : "NO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Municipal Running</span><b>");
+    page += municipalController.isRunning() ? "YES" : "NO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Active Schedule</span><b>");
+    if (activeSchedule >= 0)
+    {
+        page += String(activeSchedule + 1);
+    }
+    else
+    {
+        page += "NONE";
+    }
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Municipal Runtime Lock</span><b>");
+    page += municipalRuntimeLock ? "YES" : "NO";
+    page += F("</b></div>");
+    page += F("<div class='row'><span>Municipal Fault Lock</span><b>");
+    page += municipalFaultLock ? "YES" : "NO";
+    page += F("</b></div></div>");
+
     page += F("<div class='card'><div class='row'><span>System</span><b class='");
-    page += sensorFault ? "fault" : "ok";
+    page += anyLockOrFault ? "fault" : "ok";
     page += F("'>");
-    page += sensorFault ? "SENSOR FAULT" : "SYSTEM OK";
+    page += systemStatus;
     page += F("</b></div></div>");
 
     page += F("</body></html>");
