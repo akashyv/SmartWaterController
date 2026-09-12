@@ -115,8 +115,8 @@ bool Sensors::begin()
     ugTop.pin = UG_TOP_PIN;
     ugMiddle.pin = UG_MIDDLE_PIN;
 
-    pinMode(ohTop.pin, INPUT);
-    pinMode(ohMiddle.pin, INPUT);
+    pinMode(ohTop.pin, INPUT_PULLUP);
+    pinMode(ohMiddle.pin, INPUT_PULLUP);
 
     pinMode(ugTop.pin, INPUT_PULLUP);
     pinMode(ugMiddle.pin, INPUT_PULLUP);

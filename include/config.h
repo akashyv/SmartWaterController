@@ -13,9 +13,9 @@
 // AUTO / MANUAL Mode Switch
 //==================================================
 
-constexpr uint8_t AUTO_MANUAL_SWITCH_PIN = 14;
+constexpr uint8_t AUTO_MANUAL_SWITCH_PIN = 23;
 
-// Switch connected between GPIO14 and GND.
+// Switch connected between GPIO23 and GND.
 constexpr uint8_t MODE_AUTO_STATE = HIGH;
 constexpr uint8_t MODE_MANUAL_STATE = LOW;
 
@@ -75,8 +75,8 @@ constexpr uint8_t OH_TOP_PIN = 27;
 constexpr uint8_t OH_MIDDLE_PIN = 26;
 
 // Underground Tank
-constexpr uint8_t UG_TOP_PIN = 33;
-constexpr uint8_t UG_MIDDLE_PIN = 25;
+constexpr uint8_t UG_TOP_PIN = 14;
+constexpr uint8_t UG_MIDDLE_PIN = 13;
 
 //==================================================
 // Controller Timing
@@ -99,8 +99,8 @@ constexpr uint32_t MAX_OH_PUMP_RUN_MS =
 //==================================================
 
 constexpr uint8_t ENCODER_CLK_PIN = 32;
-constexpr uint8_t ENCODER_DT_PIN  = 23;
-constexpr uint8_t ENCODER_SW_PIN  = 13;
+constexpr uint8_t ENCODER_DT_PIN  = 33;
+constexpr uint8_t ENCODER_SW_PIN  = 25;
 
 constexpr uint16_t ENCODER_DEBOUNCE_MS = 5;
 
