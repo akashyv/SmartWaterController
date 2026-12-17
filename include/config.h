@@ -58,7 +58,7 @@ constexpr uint8_t RELAY_SPARE_PIN = 19;
 // Relay Logic
 //==================================================
 
-constexpr bool RELAY_ACTIVE_LOW = true;
+constexpr bool RELAY_ACTIVE_LOW = false;
 
 constexpr uint8_t RELAY_ON =
     RELAY_ACTIVE_LOW ? LOW : HIGH;
