@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 #include "display.h"
 #include "rtcmanager.h"
@@ -8,6 +10,18 @@
 #include "encoder.h"
 #include "municipalcontroller.h"
 #include "settingsmanager.h"
+
+//==================================================
+// Wi-Fi diagnostics
+//==================================================
+
+static const char *WIFI_AP_NAME =
+    "SmartWaterController";
+
+static const char *WIFI_AP_PASSWORD =
+    "its12345";
+
+static WebServer diagnosticServer(80);
 
 //==================================================
 // UI screens
@@ -34,6 +48,7 @@ enum class UIScreen : uint8_t
     DIAGNOSTICS_TANKS,
     DIAGNOSTICS_RELAYS,
     DIAGNOSTICS_LOCKS,
+    DIAGNOSTICS_LOCK_CLEAR,
     DIAGNOSTICS_RTC
 };
 
@@ -75,6 +90,8 @@ static uint8_t selectedDiagnosticsItem = 0;
 static constexpr uint8_t
     DIAGNOSTICS_ITEM_COUNT = 5;
 
+static bool clearLockSelected = false;
+
 static uint8_t selectedSettingsItem = 0;
 
 static constexpr uint8_t
@@ -96,9 +113,10 @@ static bool saveDateTimeSelected = true;
 
 static constexpr uint16_t MIN_RUNTIME_MINUTES = 5;
 static constexpr uint16_t MAX_RUNTIME_MINUTES = 180;
-static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 3;
+static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 4;
 
 static uint8_t selectedRuntimeLimitItem = 0;
+// 0 = OH runtime, 1 = municipal runtime, 2 = AUTO start delay
 static uint8_t editedRuntimeType = 0;
 static uint16_t editedRuntimeMinutes = 90;
 static bool saveRuntimeLimitSelected = true;
@@ -232,6 +250,432 @@ static const char *tankStateText(
         default:
             return "UNKNOWN";
     }
+}
+
+// Sent once when the page opens. The page then asks only
+// for /data every 2 seconds, which is a few hundred bytes.
+static const char STATUS_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Water Controller</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.top{display:flex;justify-content:space-between;align-items:baseline}
+.tanks{display:flex;gap:10px;margin-top:18px}.tank{flex:1;background:#1b272d;border-radius:10px;padding:14px;font-size:14px;line-height:21px;color:#c4cfd4}
+.tank b{display:block;font-size:30px;line-height:38px;color:#7cc8f5}.tank b.bad{color:#ffb089}
+.row{display:flex;justify-content:space-between;align-items:center;min-height:34px;border-bottom:1px solid #2a373d;font-size:15px}
+.row span{color:#c4cfd4}.row b.on{color:#6fdba4}.row b.off{color:#a3b1b8}.row b.bad{color:#ffb089}
+.old{opacity:.45}[hidden]{display:none}</style></head><body>
+<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
+<div class="alert" id="alert" role="status" hidden></div>
+<div id="live" class="old">
+<div class="tanks"><div class="tank">Overhead<b id="oh">-</b>Top: <span id="oht">-</span><br>Middle: <span id="ohm">-</span></div>
+<div class="tank">Underground<b id="ug">-</b>Top: <span id="ugt">-</span><br>Middle: <span id="ugm">-</span></div></div>
+<h2>Pumps</h2>
+<div class="row"><span>Motor (relay 2)</span><b id="main">-</b></div>
+<div class="row"><span>Municipal (relay 1)</span><b id="mun">-</b></div>
+<div class="row"><span>Active schedule</span><b id="sch">-</b></div>
+<h2>Locks and faults</h2>
+<div class="row"><span>Motor run-time lock</span><b id="ohl">-</b></div>
+<div class="row"><span>Waiting for underground refill</span><b id="ref">-</b></div>
+<div class="row"><span>Municipal run-time lock</span><b id="mul">-</b></div>
+<div class="row"><span>Municipal fault</span><b id="muf">-</b></div>
+<h2>Limits</h2>
+<div class="row"><span>Motor</span><b id="ohr">-</b></div>
+<div class="row"><span>Municipal</span><b id="mur">-</b></div>
+<div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
+<a class="btn" href="/settings">Settings</a>
+<script>
+var T=["Empty","Normal","Full","Fault"];
+function E(i){return document.getElementById(i)}
+function S(i,t,c){E(i).textContent=t;E(i).className=c||""}
+function A(t){E("alert").textContent=t;E("alert").hidden=!t}
+function show(d){
+S("mode",d.man?"Manual mode":"Auto mode");S("time",d.time);
+S("oh",T[d.oh],d.oh==3?"bad":"");S("ug",T[d.ug],d.ug==3?"bad":"");
+S("oht",d.oht?"wet":"dry");S("ohm",d.ohm?"wet":"dry");S("ugt",d.ugt?"wet":"dry");S("ugm",d.ugm?"wet":"dry");
+S("main",d.main?"On":"Off",d.main?"on":"off");S("mun",d.mun?"On":"Off",d.mun?"on":"off");
+S("sch",d.sch?"Schedule "+d.sch:"None");
+S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
+S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
+S("ohr",d.ohr+" min");S("mur",d.mur+" min");S("wait",d.wait+" sec");
+A(!d.rdy?"Checking the probes after power-on. Readings are not confirmed yet.":d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
+d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
+d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
+d.muf?"Municipal pump is locked by a sensor fault.":
+d.mul?"Municipal pump reached its time limit and is locked for this schedule.":"");
+E("live").className=""}
+function go(){
+var x=new XMLHttpRequest();x.open("GET","/data");x.timeout=4000;
+x.onload=function(){try{show(JSON.parse(x.responseText))}catch(e){lost()}};
+x.onerror=x.ontimeout=lost;x.onloadend=function(){setTimeout(go,2000)};x.send()}
+function lost(){E("live").className="old";A("No connection to the controller. These readings may be old.")}
+go();
+</script></body></html>)HTML";
+
+static void handleDiagnosticPage()
+{
+    diagnosticServer.send_P(
+        200,
+        "text/html",
+        STATUS_PAGE);
+}
+
+static void handleStatusData()
+{
+    const DateTime now = rtcManager.now();
+
+    char json[320];
+
+    // Tank values: 0 EMPTY, 1 NORMAL, 2 FULL, 3 FAULT.
+    // Schedule: 0 means none is active.
+    snprintf(
+        json,
+        sizeof(json),
+        "{\"man\":%d,\"time\":\"%02u:%02u:%02u\","
+        "\"oh\":%d,\"oht\":%d,\"ohm\":%d,"
+        "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
+        "\"main\":%d,\"mun\":%d,\"sch\":%d,"
+        "\"ohl\":%d,\"ref\":%d,\"mul\":%d,\"muf\":%d,"
+        "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u}",
+        manualModeActive ? 1 : 0,
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.second()),
+        static_cast<int>(sensors.getOHState()),
+        sensors.isOHTopWet() ? 1 : 0,
+        sensors.isOHMiddleWet() ? 1 : 0,
+        static_cast<int>(sensors.getUGState()),
+        sensors.isUGTopWet() ? 1 : 0,
+        sensors.isUGMiddleWet() ? 1 : 0,
+        relayManager.isMainPumpOn() ? 1 : 0,
+        relayManager.isMunicipalOn() ? 1 : 0,
+        municipalController.getActiveScheduleIndex() + 1,
+        controller.isOHTimeoutLocked() ? 1 : 0,
+        controller.isUGRefillRequired() ? 1 : 0,
+        municipalController.isRuntimeLocked() ? 1 : 0,
+        municipalController.isFaultLocked() ? 1 : 0,
+        sensors.isReady() ? 1 : 0,
+        static_cast<unsigned>(
+            settingsManager.getOHRuntimeMinutes()),
+        static_cast<unsigned>(
+            settingsManager.getMunicipalRuntimeMinutes()),
+        static_cast<unsigned>(
+            settingsManager.getAutoStartDelaySeconds()));
+
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "no-store");
+
+    diagnosticServer.send(
+        200,
+        "application/json",
+        json);
+}
+
+//==================================================
+// Web settings: runtime limits and OH lock
+//==================================================
+
+static const char SETTINGS_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Controller Settings</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.back{display:inline-flex;align-items:center;min-height:44px}
+.f{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.f label{font-size:17px}.n{display:flex;gap:8px}
+.n button,.n input{width:52px;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;font:24px system-ui,-apple-system,Roboto,Arial,sans-serif;text-align:center;padding:0}
+.n input{width:72px;font-size:21px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
+.ok{background:#12402b;color:#c5f2da}.danger{background:#ffb089;margin-top:14px}</style>
+<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}</script>
+</head><body><a class="back" href="/">Back to status</a><h1>Settings</h1>)HTML";
+
+static void addRuntimeField(
+    String &page,
+    const char *id,
+    const char *label,
+    uint16_t value,
+    uint16_t minimum,
+    uint16_t maximum)
+{
+    page += F("<div class='f'><label for='");
+    page += id;
+    page += F("'>");
+    page += label;
+    page += F("</label><div class='n'><button type='button' aria-label='Less' onclick=\"step('");
+    page += id;
+    page += F("',-5)\">&minus;</button><input type='number' inputmode='numeric' min='");
+    page += String(minimum);
+    page += F("' max='");
+    page += String(maximum);
+    page += F("' required id='");
+    page += id;
+    page += F("' name='");
+    page += id;
+    page += F("' value='");
+    page += String(value);
+    page += F("'><button type='button' aria-label='More' onclick=\"step('");
+    page += id;
+    page += F("',5)\">+</button></div></div>");
+}
+
+static void handleSettingsPage()
+{
+    const String result = diagnosticServer.arg("r");
+
+    String page;
+    page.reserve(5600);
+
+    page += FPSTR(SETTINGS_HEAD);
+
+    if (result == "saved")
+    {
+        page += F("<div class='alert ok' role='status'>Settings saved.</div>");
+    }
+    else if (result == "cleared")
+    {
+        page += F("<div class='alert ok' role='status'>Motor lock cleared.</div>");
+    }
+    else if (result == "range")
+    {
+        page += F("<div class='alert' role='status'>Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.</div>");
+    }
+    else if (result == "error")
+    {
+        page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
+    }
+
+    page += F("<h2>Longest run time, in minutes</h2><p class='muted'>A pump that runs longer than this is switched off in Auto. Choose 5 to 180.</p><form method='POST' action='/limits'>");
+
+    addRuntimeField(
+        page,
+        "oh",
+        "Motor",
+        settingsManager.getOHRuntimeMinutes(),
+        MIN_RUNTIME_MINUTES,
+        MAX_RUNTIME_MINUTES);
+
+    addRuntimeField(
+        page,
+        "mun",
+        "Municipal",
+        settingsManager.getMunicipalRuntimeMinutes(),
+        MIN_RUNTIME_MINUTES,
+        MAX_RUNTIME_MINUTES);
+
+    page += F("<h2>Wait after power returns, in seconds</h2><p class='muted'>Extra time Auto waits before it can start a pump. 0 means no extra wait. Used the next time the power comes back. Choose 0 to 120.</p>");
+
+    addRuntimeField(
+        page,
+        "wait",
+        "Wait",
+        settingsManager.getAutoStartDelaySeconds(),
+        MIN_AUTO_START_DELAY_S,
+        MAX_AUTO_START_DELAY_S);
+
+    page += F("<button class='btn'>Save settings</button></form>");
+
+    if (controller.isOHTimeoutLocked())
+    {
+        page += F("<h2>Motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the motor can start within seconds of clearing this.</p>");
+        page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The motor may start.')\">");
+        page += F("<button class='btn danger'>Clear lock</button></form>");
+    }
+    else
+    {
+        page += F("<h2>Motor lock</h2><p class='muted'>Not locked.</p>");
+    }
+
+    page += F("</body></html>");
+
+    diagnosticServer.send(
+        200,
+        "text/html",
+        page);
+}
+
+static void redirectToSettings(
+    const char *result)
+{
+    diagnosticServer.sendHeader(
+        "Location",
+        String("/settings?r=") + result);
+
+    diagnosticServer.send(
+        303,
+        "text/plain",
+        "");
+}
+
+// Accepts only plain digits within the allowed range.
+static bool parseSetting(
+    const String &text,
+    uint16_t minimum,
+    uint16_t maximum,
+    uint16_t &result)
+{
+    if (text.length() < 1 || text.length() > 3)
+    {
+        return false;
+    }
+
+    uint16_t value = 0;
+
+    for (uint8_t i = 0; i < text.length(); i++)
+    {
+        if (text[i] < '0' || text[i] > '9')
+        {
+            return false;
+        }
+
+        value = value * 10 + (text[i] - '0');
+    }
+
+    if (
+        value < minimum ||
+        value > maximum)
+    {
+        return false;
+    }
+
+    result = value;
+
+    return true;
+}
+
+static void handleSaveLimits()
+{
+    uint16_t ohMinutes = 0;
+    uint16_t municipalMinutes = 0;
+    uint16_t delaySeconds = 0;
+
+    if (
+        !parseSetting(
+            diagnosticServer.arg("oh"),
+            MIN_RUNTIME_MINUTES,
+            MAX_RUNTIME_MINUTES,
+            ohMinutes) ||
+        !parseSetting(
+            diagnosticServer.arg("mun"),
+            MIN_RUNTIME_MINUTES,
+            MAX_RUNTIME_MINUTES,
+            municipalMinutes) ||
+        !parseSetting(
+            diagnosticServer.arg("wait"),
+            MIN_AUTO_START_DELAY_S,
+            MAX_AUTO_START_DELAY_S,
+            delaySeconds))
+    {
+        redirectToSettings("range");
+        return;
+    }
+
+    const uint16_t previousOH =
+        settingsManager.getOHRuntimeMinutes();
+
+    const uint16_t previousMunicipal =
+        settingsManager.getMunicipalRuntimeMinutes();
+
+    const uint16_t previousDelay =
+        settingsManager.getAutoStartDelaySeconds();
+
+    settingsManager.setOHRuntimeMinutes(ohMinutes);
+    settingsManager.setMunicipalRuntimeMinutes(
+        municipalMinutes);
+    settingsManager.setAutoStartDelaySeconds(
+        delaySeconds);
+
+    const bool saved =
+        settingsManager.saveRuntimeLimits() &&
+        settingsManager.saveAutoStartDelay();
+
+    if (!saved)
+    {
+        // Put back the previous values, in memory and storage.
+        settingsManager.setOHRuntimeMinutes(previousOH);
+        settingsManager.setMunicipalRuntimeMinutes(
+            previousMunicipal);
+        settingsManager.setAutoStartDelaySeconds(
+            previousDelay);
+        settingsManager.saveRuntimeLimits();
+
+        redirectToSettings("error");
+        return;
+    }
+
+    displayRefreshRequired = true;
+
+    redirectToSettings("saved");
+}
+
+static void handleClearLock()
+{
+    if (
+        controller.isOHTimeoutLocked() &&
+        !controller.clearOHTimeoutLock())
+    {
+        redirectToSettings("error");
+        return;
+    }
+
+    displayRefreshRequired = true;
+
+    redirectToSettings("cleared");
+}
+
+static void startWifiDiagnostics()
+{
+    WiFi.mode(WIFI_AP);
+
+    const bool started =
+        WiFi.softAP(
+            WIFI_AP_NAME,
+            WIFI_AP_PASSWORD);
+
+    if (!started)
+    {
+        Serial.println("WiFi diagnostics : FAILED");
+        return;
+    }
+
+    diagnosticServer.on(
+        "/",
+        handleDiagnosticPage);
+
+    diagnosticServer.on(
+        "/data",
+        HTTP_GET,
+        handleStatusData);
+
+    diagnosticServer.on(
+        "/settings",
+        HTTP_GET,
+        handleSettingsPage);
+
+    // Changes are accepted only as POST, so opening or
+    // reloading a link can never clear the lock.
+    diagnosticServer.on(
+        "/limits",
+        HTTP_POST,
+        handleSaveLimits);
+
+    diagnosticServer.on(
+        "/clear-lock",
+        HTTP_POST,
+        handleClearLock);
+
+    diagnosticServer.begin();
+
+    Serial.println("WiFi diagnostics : OK");
+    Serial.print("WiFi name        : ");
+    Serial.println(WIFI_AP_NAME);
+    Serial.print("WiFi IP          : ");
+    Serial.println(WiFi.softAPIP());
 }
 
 static void printComponentStatus(
@@ -450,6 +894,12 @@ void setup()
     {
         relayManager.allOff();
     }
+
+    //--------------------------------------------------
+    // Wi-Fi diagnostic hotspot
+    //--------------------------------------------------
+
+    startWifiDiagnostics();
 
     //--------------------------------------------------
     // Final startup summary
@@ -916,7 +1366,9 @@ static void startRuntimeLimitEditor(uint8_t runtimeType)
     editedRuntimeMinutes =
         editedRuntimeType == 0
             ? settingsManager.getOHRuntimeMinutes()
-            : settingsManager.getMunicipalRuntimeMinutes();
+        : editedRuntimeType == 1
+            ? settingsManager.getMunicipalRuntimeMinutes()
+            : settingsManager.getAutoStartDelaySeconds();
 
     saveRuntimeLimitSelected = true;
     currentScreen = UIScreen::SETTINGS_LIMIT_EDITOR;
@@ -934,13 +1386,23 @@ static void adjustRuntimeLimit(int8_t direction)
         static_cast<int>(editedRuntimeMinutes) +
         direction;
 
-    if (newValue < MIN_RUNTIME_MINUTES)
+    const int minimum =
+        editedRuntimeType == 2
+            ? MIN_AUTO_START_DELAY_S
+            : MIN_RUNTIME_MINUTES;
+
+    const int maximum =
+        editedRuntimeType == 2
+            ? MAX_AUTO_START_DELAY_S
+            : MAX_RUNTIME_MINUTES;
+
+    if (newValue < minimum)
     {
-        newValue = MAX_RUNTIME_MINUTES;
+        newValue = maximum;
     }
-    else if (newValue > MAX_RUNTIME_MINUTES)
+    else if (newValue > maximum)
     {
-        newValue = MIN_RUNTIME_MINUTES;
+        newValue = minimum;
     }
 
     editedRuntimeMinutes =
@@ -951,6 +1413,14 @@ static void adjustRuntimeLimit(int8_t direction)
 
 static bool saveEditedRuntimeLimit()
 {
+    if (editedRuntimeType == 2)
+    {
+        return
+            settingsManager.setAutoStartDelaySeconds(
+                editedRuntimeMinutes) &&
+            settingsManager.saveAutoStartDelay();
+    }
+
     bool success =
         editedRuntimeType == 0
             ? settingsManager.setOHRuntimeMinutes(
@@ -1351,6 +1821,62 @@ static void handleEncoder()
     }
 
     //--------------------------------------------------
+    // Clear OH runtime lock confirmation
+    //--------------------------------------------------
+
+    if (
+        currentScreen ==
+        UIScreen::DIAGNOSTICS_LOCK_CLEAR)
+    {
+        if (direction != 0)
+        {
+            clearLockSelected =
+                !clearLockSelected;
+
+            displayRefreshRequired = true;
+        }
+
+        if (buttonPressed)
+        {
+            if (clearLockSelected)
+            {
+                controller.clearOHTimeoutLock();
+
+                // Show the result on the locks page.
+                currentScreen =
+                    UIScreen::DIAGNOSTICS_LOCKS;
+            }
+            else
+            {
+                currentScreen =
+                    UIScreen::DIAGNOSTICS_MENU;
+            }
+
+            displayRefreshRequired = true;
+        }
+
+        return;
+    }
+
+    // While the OH runtime lock is active, pressing the
+    // knob on the locks page offers to clear it.
+    if (
+        currentScreen ==
+            UIScreen::DIAGNOSTICS_LOCKS &&
+        buttonPressed &&
+        controller.isOHTimeoutLocked())
+    {
+        clearLockSelected = false;
+
+        currentScreen =
+            UIScreen::DIAGNOSTICS_LOCK_CLEAR;
+
+        displayRefreshRequired = true;
+
+        return;
+    }
+
+    //--------------------------------------------------
     // Diagnostics detail pages
     //--------------------------------------------------
 
@@ -1536,6 +2062,10 @@ if (
             else if (selectedRuntimeLimitItem == 1)
             {
                 startRuntimeLimitEditor(1);
+            }
+            else if (selectedRuntimeLimitItem == 2)
+            {
+                startRuntimeLimitEditor(2);
             }
             else
             {
@@ -1766,24 +2296,47 @@ case UIScreen::SETTINGS_LIMITS_MENU:
     oled.showRuntimeLimitsMenu(
         selectedRuntimeLimitItem,
         settingsManager.getOHRuntimeMinutes(),
-        settingsManager.getMunicipalRuntimeMinutes());
+        settingsManager.getMunicipalRuntimeMinutes(),
+        settingsManager.getAutoStartDelaySeconds());
     break;
 
 case UIScreen::SETTINGS_LIMIT_EDITOR:
-    oled.showRuntimeLimitEditor(
-        editedRuntimeType == 0
-            ? "OH MAX RUNTIME"
-            : "MUNICIPAL MAX",
-        editedRuntimeMinutes);
+    if (editedRuntimeType == 2)
+    {
+        oled.showRuntimeLimitEditor(
+            "POWER WAIT",
+            editedRuntimeMinutes,
+            "AUTO wait at power on",
+            " sec");
+    }
+    else
+    {
+        oled.showRuntimeLimitEditor(
+            editedRuntimeType == 0
+                ? "OH MAX RUNTIME"
+                : "MUNICIPAL MAX",
+            editedRuntimeMinutes);
+    }
     break;
 
 case UIScreen::SETTINGS_LIMIT_CONFIRM:
-    oled.showRuntimeLimitSaveConfirmation(
-        editedRuntimeType == 0
-            ? "OH Pump"
-            : "Municipal",
-        editedRuntimeMinutes,
-        saveRuntimeLimitSelected);
+    if (editedRuntimeType == 2)
+    {
+        oled.showRuntimeLimitSaveConfirmation(
+            "Power wait",
+            editedRuntimeMinutes,
+            saveRuntimeLimitSelected,
+            " seconds");
+    }
+    else
+    {
+        oled.showRuntimeLimitSaveConfirmation(
+            editedRuntimeType == 0
+                ? "OH Pump"
+                : "Municipal",
+            editedRuntimeMinutes,
+            saveRuntimeLimitSelected);
+    }
     break;
 
 case UIScreen::SETTINGS_FIRMWARE:
@@ -1808,6 +2361,13 @@ case UIScreen::DIAGNOSTICS_RELAYS:
 case UIScreen::DIAGNOSTICS_LOCKS:
     oled.showLockDiagnostics(
         manualModeActive);
+    break;
+
+case UIScreen::DIAGNOSTICS_LOCK_CLEAR:
+
+    oled.showLockClearConfirmation(
+        clearLockSelected);
+
     break;
 
 case UIScreen::DIAGNOSTICS_RTC:
@@ -1838,6 +2398,10 @@ void loop()
     encoderManager.update();
 
     updateOperatingMode();
+
+    // Keep the read-only diagnostic web page responsive
+    // in both AUTO and MANUAL modes.
+    diagnosticServer.handleClient();
 
     //--------------------------------------------------
     // MANUAL mode
@@ -1919,9 +2483,36 @@ if (manualModeActive)
     // AUTO mode
     //--------------------------------------------------
 
-    controller.update();
+    // Hold the pumps off after power returns until every probe
+    // has been steady for SENSOR_DEBOUNCE_MS and the optional
+    // wait has passed. Runs once per restart.
+    static bool powerOnDelayDone = false;
 
-    municipalController.update();
+    if (
+        !powerOnDelayDone &&
+        sensors.isReady() &&
+        millis() >=
+            settingsManager.getAutoStartDelaySeconds() *
+                1000UL)
+    {
+        powerOnDelayDone = true;
+
+        controller.skipNextStartConfirmation();
+
+        Serial.println(
+            "Power-on checks complete - AUTO control active.");
+    }
+
+    if (powerOnDelayDone)
+    {
+        controller.update();
+
+        municipalController.update();
+    }
+    else
+    {
+        relayManager.allOff();
+    }
 
     handleEncoder();
 

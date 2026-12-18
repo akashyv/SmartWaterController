@@ -12,9 +12,17 @@ public:
 
     void resetForAuto();
 
+    // Call once when the power-on probe check completes. The
+    // probes have just been confirmed steady, so the very next
+    // update() may start the pump without START_CONFIRM_MS.
+    void skipNextStartConfirmation();
+
     bool isFillingOH() const;
     bool isOHTimeoutLocked() const;
     bool isUGRefillRequired() const;
+
+    // Clears the OH runtime lock, including the saved copy.
+    bool clearOHTimeoutLock();
 
 private:
     bool fillingOH = false;
@@ -22,6 +30,7 @@ private:
     // Start confirmation
     bool startPending = false;
     unsigned long startConditionSince = 0;
+    bool skipStartConfirmation = false;
 
     // Full-tank stop confirmation
     bool stopPending = false;
