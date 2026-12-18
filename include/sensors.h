@@ -64,7 +64,18 @@ private:
 
     unsigned long lastUpdateTime = 0;
 
-    void updateProbe(Probe &probe);
+    // Probe power is on only while a reading is taken.
+    bool probesPowered = false;
+    unsigned long readingStartTime = 0;
+
+    void setProbePower(bool on);
+
+    // True while any probe still has to prove its reading.
+    bool isCheckingChange() const;
+
+    void updateProbe(
+        Probe &probe,
+        unsigned long readingTime);
 };
 
 extern Sensors sensors;
