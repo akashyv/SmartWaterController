@@ -391,8 +391,12 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 .f{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.f label{font-size:17px}.n{display:flex;gap:8px}
 .n button,.n input{width:52px;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;font:24px system-ui,-apple-system,Roboto,Arial,sans-serif;text-align:center;padding:0}
 .n input{width:72px;font-size:21px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
+.dt{width:100%;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;color-scheme:dark;font:600 18px system-ui,-apple-system,Roboto,Arial,sans-serif;padding:0 12px;margin-top:4px}
+.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b;margin-top:14px}
 .ok{background:#12402b;color:#c5f2da}.danger{background:#ffb089;margin-top:14px}</style>
-<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}</script>
+<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}
+function phone(){function p(n){return(n<10?"0":"")+n}var d=new Date(),e=document.getElementById("dt");
+e.value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());e.form.submit()}</script>
 </head><body><a class="back" href="/">Back to status</a><h1>Settings</h1>)HTML";
 
 static void addRuntimeField(
@@ -429,7 +433,7 @@ static void handleSettingsPage()
     const String result = diagnosticServer.arg("r");
 
     String page;
-    page.reserve(5600);
+    page.reserve(7400);
 
     page += FPSTR(SETTINGS_HEAD);
 
@@ -444,6 +448,14 @@ static void handleSettingsPage()
     else if (result == "range")
     {
         page += F("<div class='alert' role='status'>Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.</div>");
+    }
+    else if (result == "clock")
+    {
+        page += F("<div class='alert ok' role='status'>Date and time saved.</div>");
+    }
+    else if (result == "badtime")
+    {
+        page += F("<div class='alert' role='status'>Date and time not saved. Enter a full date and time from 2024 to 2099.</div>");
     }
     else if (result == "error")
     {
@@ -479,6 +491,25 @@ static void handleSettingsPage()
         MAX_AUTO_START_DELAY_S);
 
     page += F("<button class='btn'>Save settings</button></form>");
+
+    const DateTime now = rtcManager.now();
+
+    char clockText[24];
+
+    snprintf(
+        clockText,
+        sizeof(clockText),
+        "%04u-%02u-%02uT%02u:%02u:%02u",
+        static_cast<unsigned>(now.year()),
+        static_cast<unsigned>(now.month()),
+        static_cast<unsigned>(now.day()),
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.second()));
+
+    page += F("<h2>Date and time</h2><p class='muted'>Municipal schedules follow this clock, so changing it can start or stop the municipal pump in Auto.</p><form method='POST' action='/time'><input class='dt' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
+    page += clockText;
+    page += F("'><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><button class='btn' style='margin-top:14px'>Save date and time</button></form>");
 
     if (controller.isOHTimeoutLocked())
     {
@@ -613,6 +644,101 @@ static void handleSaveLimits()
     redirectToSettings("saved");
 }
 
+static uint8_t daysInMonth(
+    uint16_t year,
+    uint8_t month);
+
+// Accepts YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS, which is
+// what a browser date and time field sends.
+static bool parseDateTime(
+    const String &text,
+    uint16_t (&parts)[6])
+{
+    static const char FORMAT[] =
+        "dddd-dd-ddTdd:dd:dd";
+
+    const size_t length = text.length();
+
+    if (length != 16 && length != 19)
+    {
+        return false;
+    }
+
+    uint8_t part = 0;
+
+    for (uint8_t i = 0; i < 6; i++)
+    {
+        parts[i] = 0;
+    }
+
+    for (size_t i = 0; i < length; i++)
+    {
+        if (FORMAT[i] != 'd')
+        {
+            if (text[i] != FORMAT[i])
+            {
+                return false;
+            }
+
+            part++;
+            continue;
+        }
+
+        if (text[i] < '0' || text[i] > '9')
+        {
+            return false;
+        }
+
+        parts[part] =
+            parts[part] * 10 + (text[i] - '0');
+    }
+
+    return
+        parts[0] >= 2024 && parts[0] <= 2099 &&
+        parts[1] >= 1 && parts[1] <= 12 &&
+        parts[2] >= 1 &&
+        parts[2] <= daysInMonth(parts[0], parts[1]) &&
+        parts[3] <= 23 &&
+        parts[4] <= 59 &&
+        parts[5] <= 59;
+}
+
+static void handleSaveTime()
+{
+    uint16_t parts[6];
+
+    if (!parseDateTime(
+            diagnosticServer.arg("dt"),
+            parts))
+    {
+        redirectToSettings("badtime");
+        return;
+    }
+
+    const DateTime requested(
+        parts[0],
+        parts[1],
+        parts[2],
+        parts[3],
+        parts[4],
+        parts[5]);
+
+    rtcManager.setDateTime(requested);
+
+    // Read the clock back, so a failed write is not
+    // reported as saved.
+    const uint32_t elapsed =
+        rtcManager.now().unixtime() -
+        requested.unixtime();
+
+    displayRefreshRequired = true;
+
+    redirectToSettings(
+        elapsed <= 2
+            ? "clock"
+            : "error");
+}
+
 static void handleClearLock()
 {
     if (
@@ -668,6 +794,11 @@ static void startWifiDiagnostics()
         "/clear-lock",
         HTTP_POST,
         handleClearLock);
+
+    diagnosticServer.on(
+        "/time",
+        HTTP_POST,
+        handleSaveTime);
 
     diagnosticServer.begin();
 
