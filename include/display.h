@@ -20,7 +20,8 @@ public:
         const DateTime &now);
 
     void showMainMenu(
-        uint8_t selectedItem);
+        uint8_t selectedItem,
+        bool manualMode);
 
     void showMenuPage(
         const char *title,
@@ -35,6 +36,10 @@ public:
         const MunicipalSchedule &schedule,
         uint8_t scheduleIndex,
         uint8_t selectedAction);
+
+    void showScheduleDeleteConfirmation(
+        const MunicipalSchedule &schedule,
+        bool deleteSelected);
 
     void showScheduleEditor(
         const MunicipalSchedule &schedule,

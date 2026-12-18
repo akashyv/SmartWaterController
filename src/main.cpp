@@ -34,6 +34,7 @@ enum class UIScreen : uint8_t
     MAIN_MENU,
     SCHEDULE_LIST,
     SCHEDULE_ACTIONS,
+    SCHEDULE_DELETE_CONFIRM,
     SCHEDULE_EDITOR,
     SCHEDULE_SAVE_CONFIRM,
     SCHEDULE_MESSAGE,
@@ -81,6 +82,7 @@ static MunicipalSchedule
 
 static bool editingExistingSchedule = false;
 static bool saveScheduleSelected = true;
+static bool deleteScheduleSelected = false;
 static bool displayRefreshRequired = true;
 
 static const char *scheduleMessage =
@@ -253,84 +255,298 @@ static const char *tankStateText(
     }
 }
 
-// Sent once when the page opens. The page then asks only
-// for /data every 2 seconds, which is a few hundred bytes.
-static const char STATUS_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Smart Water Controller</title><style>
-*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
-h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
-.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
-.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
-.top{display:flex;justify-content:space-between;align-items:baseline}
-.tanks{display:flex;gap:10px;margin-top:18px}.tank{flex:1;background:#1b272d;border-radius:10px;padding:14px;font-size:14px;line-height:21px;color:#c4cfd4}
-.tank b{display:block;font-size:30px;line-height:38px;color:#7cc8f5}.tank b.bad{color:#ffb089}
-.row{display:flex;justify-content:space-between;align-items:center;min-height:34px;border-bottom:1px solid #2a373d;font-size:15px}
-.row span{color:#c4cfd4}.row b.on{color:#6fdba4}.row b.off{color:#a3b1b8}.row b.bad{color:#ffb089}
-.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b}.old{opacity:.45}[hidden]{display:none}</style></head><body>
-<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
-<div class="alert" id="alert" role="status" hidden></div>
+//==================================================
+// Web pages: shared look and navigation
+//==================================================
+
+// The phone keeps this file, so each page only has to send
+// its own content. Change ?v= in beginPage() after editing it.
+static const char STYLE_CSS[] PROGMEM = R"CSS(*{box-sizing:border-box}
+body{margin:0;background:#10191d;color:#e8eef0;color-scheme:dark;font:16px/1.45 system-ui,-apple-system,Roboto,Arial,sans-serif}
+main{max-width:480px;margin:0 auto;padding:18px 16px 100px}
+h1{font-size:22px;line-height:1.3;margin:0}h2{font-size:17px;margin:0}p{margin:0}a{color:#7cc8f5}
+button,input{font:inherit}:focus-visible{outline:3px solid #7cc8f5;outline-offset:2px}[hidden]{display:none!important}
+.top,.row,.f,.sch{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.muted{color:#b4c0c6;font-size:15px;margin-top:4px}
+.card{background:#1b272d;border-radius:12px;padding:16px;margin-top:12px}
+.msg{border-radius:10px;padding:12px 14px;margin-top:12px;background:#12402b;color:#c5f2da}.msg.bad{background:#4a210c;color:#ffd9c2}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:14px;border:2px solid #e8eef0;border-radius:10px;background:#e8eef0;color:#10191d;font-weight:600;text-decoration:none;cursor:pointer}
+.alt{background:none;color:#e8eef0;border-color:#60727b}.del{background:none;color:#ffb089;border-color:#ffb089}.warnb{background:#ffb089;border-color:#ffb089}
+.now{background:#1b272d;border-radius:12px;padding:16px;margin-top:14px}.now b{display:block;font-size:21px;line-height:1.3}.now span{color:#d5dee2}
+.now.run{background:#12402b}.now.warn{background:#4a210c}.now .btn{margin-top:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.two>*{background:#1b272d;border-radius:12px;padding:14px;min-width:0}
+.two small{display:block;font-size:14px;color:#b4c0c6}.two b{display:block;font-size:24px;line-height:1.3}
+.tank{position:relative;overflow:hidden;min-height:112px}.tank i{position:absolute;left:0;right:0;bottom:0;height:0;background:#1d567c;border-top:3px solid #7cc8f5;transition:height .6s}
+.tank small,.tank b{position:relative}.tank small{color:#d5dee2}.bad{color:#ffb089!important}.on{color:#6fdba4!important}
+.row{min-height:38px;border-bottom:1px solid #2f3e45;font-size:15px}.row:last-child{border:0}.row span{color:#b4c0c6}.row b{text-align:right}
+summary{display:flex;align-items:center;min-height:44px;color:#7cc8f5;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:8px;height:8px;margin:-4px 4px 0 auto;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}details[open]>summary::after{transform:rotate(225deg);margin-top:4px}
+.old{opacity:.45}
+.f{margin-top:12px}.n{display:flex;gap:6px}.n button,.n input{width:46px;height:48px;border:2px solid #60727b;border-radius:10px;background:#10191d;color:#fff;font-size:22px;text-align:center;padding:0}
+.n input{width:62px;font-size:19px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
+.t{display:block;width:100%;height:50px;margin-top:4px;border:2px solid #60727b;border-radius:10px;background:#10191d;color:#fff;padding:0 10px;font-weight:600}
+.times{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}.times label{font-size:14px;color:#b4c0c6;min-width:0}
+.sch b{display:block;font-size:20px;line-height:1.3}.sch form{display:flex}
+.sw{width:60px;height:44px;border:0;background:none;padding:6px 2px;cursor:pointer}.sw::before{content:"";display:block;height:32px;border-radius:16px;background:radial-gradient(circle at 16px 16px,#fff 11px,transparent 12px) #60727b}
+.sw[aria-checked=true]::before{background:radial-gradient(circle at 40px 16px,#fff 11px,transparent 12px) #1f9a61}
+.two a{display:block;color:#b4c0c6;text-decoration:none;border:2px solid #1b272d}.two a b{color:#7cc8f5}.two a[aria-current]{border-color:#7cc8f5}.two a[aria-current] small{color:#fff}
+.day{margin:20px 0 2px;color:#b4c0c6;font-size:15px}.log{padding:10px 0;border-bottom:1px solid #2f3e45}.log div{display:flex;justify-content:space-between;font-weight:600}.log span{font-size:15px;color:#b4c0c6}
+nav{position:fixed;left:0;right:0;bottom:0;background:#1b272d;border-top:1px solid #2f3e45;padding-bottom:env(safe-area-inset-bottom)}nav div{display:flex;max-width:480px;margin:0 auto}
+nav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60px;color:#b4c0c6;font-size:13px;text-decoration:none}nav a[aria-current]{color:#7cc8f5;font-weight:600}
+nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}})CSS";
+
+enum class WebTab : uint8_t
+{
+    STATUS,
+    SCHEDULES,
+    HISTORY,
+    SETTINGS
+};
+
+static void handleStyle()
+{
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "max-age=604800");
+
+    diagnosticServer.send_P(
+        200,
+        "text/css",
+        STYLE_CSS);
+}
+
+static void beginPage(
+    String &page,
+    const char *title)
+{
+    page += F("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'><meta name='theme-color' content='#10191d'><title>");
+    page += title;
+    page += F("</title><link rel='stylesheet' href='/style.css?v=2'></head><body><main>");
+}
+
+static void addTab(
+    String &page,
+    bool current,
+    const char *address,
+    const char *label,
+    const char *icon)
+{
+    page += F("<a href='");
+    page += address;
+    page += current
+        ? F("' aria-current='page'>")
+        : F("'>");
+    page += F("<svg viewBox='0 0 24 24' aria-hidden='true'>");
+    page += icon;
+    page += F("</svg>");
+    page += label;
+    page += F("</a>");
+}
+
+static void sendPage(
+    String &page,
+    WebTab tab)
+{
+    page += F("</main><nav aria-label='Main'><div>");
+
+    addTab(
+        page,
+        tab == WebTab::STATUS,
+        "/",
+        "Status",
+        "<path d='M12 3s7 7.5 7 12a7 7 0 0 1-14 0c0-4.5 7-12 7-12z'/>");
+
+    addTab(
+        page,
+        tab == WebTab::SCHEDULES,
+        "/schedules",
+        "Schedules",
+        "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>");
+
+    addTab(
+        page,
+        tab == WebTab::HISTORY,
+        "/history",
+        "History",
+        "<path d='M5 6h14M5 12h14M5 18h9'/>");
+
+    addTab(
+        page,
+        tab == WebTab::SETTINGS,
+        "/settings",
+        "Settings",
+        "<path d='M4 8h9M19 8h1M4 16h1M11 16h9'/><circle cx='16' cy='8' r='3'/><circle cx='8' cy='16' r='3'/>");
+
+    page += F("</div></nav></body></html>");
+
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "no-store");
+
+    diagnosticServer.send(
+        200,
+        "text/html",
+        page);
+}
+
+static void addMessage(
+    String &page,
+    bool success,
+    const char *text)
+{
+    page += success
+        ? F("<p class='msg' role='status'>")
+        : F("<p class='msg bad' role='alert'>");
+    page += text;
+    page += F("</p>");
+}
+
+//==================================================
+// Web status
+//==================================================
+
+// The page asks only for /data every 2 seconds, and stops
+// asking while the phone is showing something else.
+static const char STATUS_BODY[] PROGMEM = R"HTML(<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
+<p class="msg bad" id="lost" role="alert" hidden>No connection to the controller. These readings may be old.</p>
 <div id="live" class="old">
-<div class="tanks"><div class="tank">Overhead<b id="oh">-</b>Top: <span id="oht">-</span><br>Middle: <span id="ohm">-</span></div>
-<div class="tank">Underground<b id="ug">-</b>Top: <span id="ugt">-</span><br>Middle: <span id="ugm">-</span></div></div>
-<h2>Pumps</h2>
-<div class="row"><span>UG tank motor (relay 2)</span><b id="main">-</b></div>
-<div class="row"><span>Municipal motor (relay 1)</span><b id="mun">-</b></div>
-<div class="row"><span>Active schedule</span><b id="sch">-</b></div>
-<h2>Locks and faults</h2>
-<div class="row"><span>UG tank motor time lock</span><b id="ohl">-</b></div>
-<div class="row"><span>Waiting for underground refill</span><b id="ref">-</b></div>
-<div class="row"><span>Municipal motor time lock</span><b id="mul">-</b></div>
-<div class="row"><span>Municipal motor fault</span><b id="muf">-</b></div>
-<h2>Limits</h2>
-<div class="row"><span>UG tank motor</span><b id="ohr">-</b></div>
-<div class="row"><span>Municipal motor</span><b id="mur">-</b></div>
-<div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
-<a class="btn alt" href="/schedules">Municipal schedules</a>
-<a class="btn alt" style="margin-top:14px" href="/history">Motor history</a>
-<a class="btn" style="margin-top:14px" href="/settings">Settings</a>
+<div class="now" id="now" role="status"><b id="h">Reading the tanks</b><span id="s"></span><a class="btn warnb" id="fix" href="/settings" hidden>Go to lock reset</a></div>
+<div class="two"><div class="tank"><i id="ohl"></i><small>Overhead tank</small><b id="oh">-</b></div>
+<div class="tank"><i id="ugl"></i><small>Underground tank</small><b id="ug">-</b></div></div>
+<div class="two"><div><small>UG tank motor</small><b id="m0">-</b><small id="t0"></small></div>
+<div><small>Municipal motor</small><b id="m1">-</b><small id="t1"></small></div></div>
+<div class="card" style="padding:6px 16px"><div class="row"><span>Municipal schedule</span><b id="sch">-</b></div></div>
+<details class="card" style="padding:6px 16px"><summary id="dt">Probes and locks</summary>
+<div class="row"><span>Overhead top probe</span><b id="p0">-</b></div><div class="row"><span>Overhead middle probe</span><b id="p1">-</b></div>
+<div class="row"><span>Underground top probe</span><b id="p2">-</b></div><div class="row"><span>Underground middle probe</span><b id="p3">-</b></div>
+<div class="row"><span>UG tank motor lock</span><b id="l0">-</b></div><div class="row"><span>Waiting for underground refill</span><b id="l1">-</b></div>
+<div class="row"><span>Municipal motor lock</span><b id="l2">-</b></div><div class="row"><span>Municipal probe fault</span><b id="l3">-</b></div></details></div>
 <script>
-var T=["Empty","Normal","Full","Fault"];
+var T=["Empty","Normal","Full","Fault"],H=["6px","38%","100%","6px"],w=0,x=null;
 function E(i){return document.getElementById(i)}
-function S(i,t,c){E(i).textContent=t;E(i).className=c||""}
-function A(t){E("alert").textContent=t;E("alert").hidden=!t}
+function S(i,t,c){var e=E(i);if(e.textContent!=t)e.textContent=t;e.className=c||""}
+function tank(i,v){S(i,T[v],v==3?"bad":"");E(i+"l").style.height=H[v]}
+function ago(s){return s<60?"for "+s+" sec":s<3600?"for "+Math.floor(s/60)+" min":"for "+Math.floor(s/3600)+" hr "+Math.floor(s%3600/60)+" min"}
+function motor(i,on,s){S("m"+i,on?"On":"Off",on?"on":"");E("t"+i).textContent=on?ago(s):""}
+function lock(i,v,a,b){S("l"+i,v?a:b,v?"bad":"")}
+function say(d){
+if(d.man)return["warn","Both motors stay on","Manual mode has no safety stops. Switch to Auto before you leave."];
+if(!d.rdy)return["","Checking the probes","This takes a few seconds after power-on."];
+if(d.ohl)return["warn","UG tank motor is locked","The overhead tank did not fill in time. Check the pump, pipe and probes, then clear the lock."];
+if(d.oh==3||d.ug==3)return["warn",(d.oh==3?"Overhead":"Underground")+" probe problem","The top probe is wet but the middle one is dry. Check the wires and probes."];
+if(d.main&&d.mun)return["run","Both tanks are filling","Each motor stops when its tank is full."];
+if(d.main)return["run","Filling the overhead tank","The motor stops when the tank is full."];
+if(d.mun)return["run","Filling the underground tank","The motor stops when the tank is full."];
+if(d.muf)return["warn","Municipal motor is locked","A probe fault stopped it. It can run again at the next schedule."];
+if(d.mul)return["warn","Municipal motor is locked","It reached its time limit. It can run again at the next schedule."];
+if(d.ref)return["","Waiting for underground water",d.oh==2?"The overhead tank is full.":"The UG tank motor can start once the underground tank is full."];
+return["","Motors are off",d.oh==2?"The overhead tank is full.":d.oh==1?"The overhead tank has water.":""]}
 function show(d){
-S("mode",d.man?"Manual mode":"Auto mode");S("time",d.time);
-S("oh",T[d.oh],d.oh==3?"bad":"");S("ug",T[d.ug],d.ug==3?"bad":"");
-S("oht",d.oht?"wet":"dry");S("ohm",d.ohm?"wet":"dry");S("ugt",d.ugt?"wet":"dry");S("ugm",d.ugm?"wet":"dry");
-S("main",d.main?"On":"Off",d.main?"on":"off");S("mun",d.mun?"On":"Off",d.mun?"on":"off");
-S("sch",d.sch?"Schedule "+d.sch:"None");
-S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
-S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
-S("ohr",d.ohr+" min");S("mur",d.mur+" min");S("wait",d.wait+" sec");
-A(!d.rdy?"Checking the probes after power-on. Readings are not confirmed yet.":d.ohl?"UG tank motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
-d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
-d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
-d.muf?"Municipal motor is locked by a sensor fault.":
-d.mul?"Municipal motor reached its time limit and is locked for this schedule.":"");
-E("live").className=""}
-function go(){
-var x=new XMLHttpRequest();x.open("GET","/data");x.timeout=4000;
-x.onload=function(){try{show(JSON.parse(x.responseText))}catch(e){lost()}};
-x.onerror=x.ontimeout=lost;x.onloadend=function(){setTimeout(go,2000)};x.send()}
-function lost(){E("live").className="old";A("No connection to the controller. These readings may be old.")}
-go();
-</script></body></html>)HTML";
+S("mode",d.man?"Manual mode":"Auto mode");E("time").textContent=d.time;
+var a=say(d);E("now").className="now "+a[0];E("h").textContent=a[1];E("s").textContent=a[2];E("fix").hidden=!d.ohl||!!d.man;
+tank("oh",d.oh);tank("ug",d.ug);motor(0,d.main,d.ms);motor(1,d.mun,d.us);
+S("sch",d.sch?"Active until "+d.till:d.nxt?"Next at "+d.nxt:"None set",d.sch?"on":"");
+[d.oht,d.ohm,d.ugt,d.ugm].forEach(function(v,i){S("p"+i,v?"Wet":"Dry")});
+lock(0,d.ohl,"Locked","Clear");lock(1,d.ref,"Yes","No");lock(2,d.mul,"Locked","Clear");lock(3,d.muf,"Yes","No");
+E("lost").hidden=true;E("live").className=""}
+function lost(){E("live").className="old";E("lost").hidden=false}
+function later(){clearTimeout(w);w=setTimeout(go,2000)}
+function go(){if(document.hidden||x)return;x=new XMLHttpRequest();x.open("GET","/data");x.timeout=4000;
+x.onload=function(){try{show(JSON.parse(x.responseText))}catch(e){lost()}};x.onerror=x.ontimeout=lost;x.onloadend=function(){x=null;later()};x.send()}
+document.addEventListener("visibilitychange",function(){if(!document.hidden)go()});go();
+</script>)HTML";
 
 static void handleDiagnosticPage()
 {
-    diagnosticServer.send_P(
-        200,
-        "text/html",
-        STATUS_PAGE);
+    String page;
+    page.reserve(
+        sizeof(STATUS_BODY) + 1600);
+
+    beginPage(page, "Smart Water Controller");
+
+    page += FPSTR(STATUS_BODY);
+
+    sendPage(page, WebTab::STATUS);
+}
+
+// Fills in when the active schedule stops, or when the next
+// enabled one starts. Leaves both empty if there is neither.
+static void describeSchedules(
+    const DateTime &now,
+    char (&until)[6],
+    char (&next)[6])
+{
+    until[0] = '\0';
+    next[0] = '\0';
+
+    const int8_t active =
+        municipalController.getActiveScheduleIndex();
+
+    if (
+        active >= 0 &&
+        active < settingsManager.getScheduleCount())
+    {
+        const MunicipalSchedule &schedule =
+            settingsManager.getSchedule(active);
+
+        snprintf(
+            until,
+            sizeof(until),
+            "%02u:%02u",
+            schedule.stopHour % 24U,
+            schedule.stopMinute % 60U);
+        return;
+    }
+
+    const int nowMinutes =
+        now.hour() * 60 + now.minute();
+
+    int nearest = 24 * 60 + 1;
+
+    for (
+        uint8_t i = 0;
+        i < settingsManager.getScheduleCount();
+        i++)
+    {
+        const MunicipalSchedule &schedule =
+            settingsManager.getSchedule(i);
+
+        const int startMinutes =
+            schedule.startHour * 60 +
+            schedule.startMinute;
+
+        int wait = startMinutes - nowMinutes;
+
+        if (wait <= 0)
+        {
+            wait += 24 * 60;
+        }
+
+        if (schedule.enabled && wait < nearest)
+        {
+            nearest = wait;
+
+            snprintf(
+                next,
+                sizeof(next),
+                "%02u:%02u",
+                schedule.startHour % 24U,
+                schedule.startMinute % 60U);
+        }
+    }
 }
 
 static void handleStatusData()
 {
     const DateTime now = rtcManager.now();
 
-    char json[320];
+    char until[6];
+    char next[6];
+
+    describeSchedules(now, until, next);
+
+    char json[420];
 
     // Tank values: 0 EMPTY, 1 NORMAL, 2 FULL, 3 FAULT.
     // Schedule: 0 means none is active.
@@ -342,7 +558,8 @@ static void handleStatusData()
         "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
         "\"main\":%d,\"mun\":%d,\"sch\":%d,"
         "\"ohl\":%d,\"ref\":%d,\"mul\":%d,\"muf\":%d,"
-        "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u}",
+        "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u,"
+        "\"ms\":%lu,\"us\":%lu,\"till\":\"%s\",\"nxt\":\"%s\"}",
         manualModeActive ? 1 : 0,
         static_cast<unsigned>(now.hour()),
         static_cast<unsigned>(now.minute()),
@@ -366,7 +583,15 @@ static void handleStatusData()
         static_cast<unsigned>(
             settingsManager.getMunicipalRuntimeMinutes()),
         static_cast<unsigned>(
-            settingsManager.getAutoStartDelaySeconds()));
+            settingsManager.getAutoStartDelaySeconds()),
+        static_cast<unsigned long>(
+            historyManager.getRunningSeconds(
+                PumpId::MOTOR)),
+        static_cast<unsigned long>(
+            historyManager.getRunningSeconds(
+                PumpId::MUNICIPAL)),
+        until,
+        next);
 
     diagnosticServer.sendHeader(
         "Cache-Control",
@@ -382,25 +607,15 @@ static void handleStatusData()
 // Web settings: runtime limits and OH lock
 //==================================================
 
-static const char SETTINGS_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Controller Settings</title><style>
-*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
-h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
-.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
-.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
-.back{display:inline-flex;align-items:center;min-height:44px}
-.f{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.f label{font-size:17px}.n{display:flex;gap:8px}
-.n button,.n input{width:52px;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;font:24px system-ui,-apple-system,Roboto,Arial,sans-serif;text-align:center;padding:0}
-.n input{width:72px;font-size:21px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
-.dt{width:100%;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;color-scheme:dark;font:600 18px system-ui,-apple-system,Roboto,Arial,sans-serif;padding:0 12px;margin-top:4px}
-.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b;margin-top:14px}
-.ok{background:#12402b;color:#c5f2da}.danger{background:#ffb089;margin-top:14px}</style>
-<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}
-function phone(){function p(n){return(n<10?"0":"")+n}var d=new Date(),e=document.getElementById("dt");
-e.value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());e.form.submit()}</script>
-</head><body><a class="back" href="/">Back to status</a><h1>Settings</h1>)HTML";
+static const char SETTINGS_SCRIPT[] PROGMEM = R"HTML(<script>
+function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}
+function p(n){return(n<10?"0":"")+n}
+function phone(){var d=new Date(),e=document.getElementById("dt");
+e.value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());e.form.submit()}
+(function(){var e=document.getElementById("dt"),m=/(\d+)-(\d+)-(\d+)T(\d+):(\d+):?(\d*)/.exec(e.defaultValue);if(!m)return;
+var s=Math.abs(new Date(m[1],m[2]-1,m[3],m[4],m[5],m[6]||0)-new Date())/1000;
+document.getElementById("cmp").textContent=s<60?"Matches this phone.":s<5400?"About "+Math.round(s/60)+" min different from this phone.":"Different from this phone. Please set it."})()
+</script>)HTML";
 
 static void addRuntimeField(
     String &page,
@@ -431,41 +646,59 @@ static void addRuntimeField(
     page += F("',5)\">+</button></div></div>");
 }
 
+static void addClearLockCard(
+    String &page)
+{
+    page += F("<section class='card'><h2 class='bad'>UG tank motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the motor can start within seconds of clearing this.</p>");
+    page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The UG tank motor may start.')\">");
+    page += F("<button class='btn warnb'>Clear lock</button></form></section>");
+}
+
 static void handleSettingsPage()
 {
     const String result = diagnosticServer.arg("r");
 
+    const DateTime now = rtcManager.now();
+
     String page;
     page.reserve(7400);
 
-    page += FPSTR(SETTINGS_HEAD);
+    beginPage(page, "Settings");
+
+    page += F("<h1>Settings</h1>");
 
     if (result == "saved")
     {
-        page += F("<div class='alert ok' role='status'>Settings saved.</div>");
+        addMessage(page, true, "Settings saved.");
     }
     else if (result == "cleared")
     {
-        page += F("<div class='alert ok' role='status'>UG tank motor lock cleared.</div>");
-    }
-    else if (result == "range")
-    {
-        page += F("<div class='alert' role='status'>Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.</div>");
+        addMessage(page, true, "UG tank motor lock cleared.");
     }
     else if (result == "clock")
     {
-        page += F("<div class='alert ok' role='status'>Date and time saved.</div>");
+        addMessage(page, true, "Date and time saved.");
+    }
+    else if (result == "range")
+    {
+        addMessage(page, false, "Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.");
     }
     else if (result == "badtime")
     {
-        page += F("<div class='alert' role='status'>Date and time not saved. Enter a full date and time from 2024 to 2099.</div>");
+        addMessage(page, false, "Date and time not saved. Enter a full date and time from 2024 to 2099.");
     }
     else if (result == "error")
     {
-        page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
+        addMessage(page, false, "Could not save. Nothing was changed.");
     }
 
-    page += F("<h2>Longest run time, in minutes</h2><p class='muted'>A motor that runs longer than this is switched off in Auto. Choose 5 to 180.</p><form method='POST' action='/limits'>");
+    // A lock needs attention, so it comes first.
+    if (controller.isOHTimeoutLocked())
+    {
+        addClearLockCard(page);
+    }
+
+    page += F("<form class='card' method='POST' action='/limits'><h2>Longest run time, in minutes</h2><p class='muted'>In Auto, a motor that runs longer than this is switched off.</p>");
 
     addRuntimeField(
         page,
@@ -483,21 +716,30 @@ static void handleSettingsPage()
         MIN_RUNTIME_MINUTES,
         MAX_RUNTIME_MINUTES);
 
-    page += F("<h2>Wait after power returns, in seconds</h2><p class='muted'>Extra time Auto waits before it can start a motor. 0 means no extra wait. Used the next time the power comes back. Choose 0 to 120.</p>");
+    page += F("<h2 style='margin-top:22px'>After a power cut</h2><p class='muted'>Extra time Auto waits before starting a motor. 0 means no extra wait.</p>");
 
     addRuntimeField(
         page,
         "wait",
-        "Wait",
+        "Wait, seconds",
         settingsManager.getAutoStartDelaySeconds(),
         MIN_AUTO_START_DELAY_S,
         MAX_AUTO_START_DELAY_S);
 
     page += F("<button class='btn'>Save settings</button></form>");
 
-    const DateTime now = rtcManager.now();
-
+    char dateText[40];
     char clockText[24];
+
+    snprintf(
+        dateText,
+        sizeof(dateText),
+        "%02u:%02u, %02u-%02u-%04u",
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.day()),
+        static_cast<unsigned>(now.month()),
+        static_cast<unsigned>(now.year()));
 
     snprintf(
         clockText,
@@ -510,48 +752,20 @@ static void handleSettingsPage()
         static_cast<unsigned>(now.minute()),
         static_cast<unsigned>(now.second()));
 
-    page += F("<h2>Date and time</h2><p class='muted'>Municipal schedules follow this clock, so changing it can start or stop the municipal motor in Auto.</p><form method='POST' action='/time'><input class='dt' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
+    page += F("<form class='card' method='POST' action='/time'><div class='top'><h2>Clock</h2><b>");
+    page += dateText;
+    page += F("</b></div><p class='muted'><span id='cmp'></span> Schedules follow this clock, so changing it can start or stop the municipal motor.</p><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><details><summary>Set it by hand</summary><input class='t' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
     page += clockText;
-    page += F("'><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><button class='btn' style='margin-top:14px'>Save date and time</button></form>");
+    page += F("'><button class='btn alt'>Save date and time</button></details></form>");
 
-    if (controller.isOHTimeoutLocked())
-    {
-        page += F("<h2>UG tank motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the UG tank motor can start within seconds of clearing this.</p>");
-        page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The UG tank motor may start.')\">");
-        page += F("<button class='btn danger'>Clear lock</button></form>");
-    }
-    else
-    {
-        page += F("<h2>UG tank motor lock</h2><p class='muted'>Not locked.</p>");
-    }
+    page += FPSTR(SETTINGS_SCRIPT);
 
-    page += F("</body></html>");
-
-    diagnosticServer.send(
-        200,
-        "text/html",
-        page);
+    sendPage(page, WebTab::SETTINGS);
 }
 
 //==================================================
 // Web history: past pump runs
 //==================================================
-
-static const char HISTORY_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Motor History</title><style>
-*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
-h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
-.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
-.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
-.back{display:inline-flex;align-items:center;min-height:44px}
-.sum{display:flex;gap:10px;margin-top:14px}.sum a{flex:1;background:#1b272d;border:2px solid #1b272d;border-radius:10px;padding:12px;font-size:14px;line-height:21px;color:#c4cfd4;text-decoration:none}.sum a.sel{border-color:#7cc8f5;color:#fff}
-.sum b{display:block;font-size:24px;line-height:32px;color:#7cc8f5}
-.ok{background:#12402b;color:#c5f2da}.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b;margin-top:14px}
-.run{border-bottom:1px solid #2a373d;padding:11px 0;line-height:1.45}.run div{display:flex;justify-content:space-between;font-weight:600}
-.run span{color:#c4cfd4;font-size:14px}.run .bad{color:#ffb089}.run .on{color:#6fdba4}</style></head><body>
-<a class="back" href="/">Back to status</a><h1>Motor history</h1>)HTML";
 
 static void addDuration(
     String &page,
@@ -639,23 +853,25 @@ static void handleHistoryPage()
     const uint32_t today =
         rtcManager.now().unixtime() / 86400UL;
 
-    String page;
-    page.reserve(3500 + count * 170);
-
-    page += FPSTR(HISTORY_HEAD);
-
     const String result = diagnosticServer.arg("r");
+
+    String page;
+    page.reserve(3400 + count * 170);
+
+    beginPage(page, "Motor history");
+
+    page += F("<h1>Motor history</h1>");
 
     if (result == "cleared")
     {
-        page += F("<div class='alert ok' role='status'>Log cleared.</div>");
+        addMessage(page, true, "Log cleared.");
     }
     else if (result == "error")
     {
-        page += F("<div class='alert' role='status'>Could not clear the log.</div>");
+        addMessage(page, false, "Could not clear the log.");
     }
 
-    page += F("<div class='sum'>");
+    page += F("<div class='two'>");
 
     // Tap a motor to see its own log.
     for (uint8_t id = 0; id < PUMP_COUNT; id++)
@@ -684,11 +900,11 @@ static void handleHistoryPage()
         page += String(static_cast<unsigned>(id));
 
         page += id == selected
-            ? F("' class='sel' aria-current='page'>")
-            : F("'>");
+            ? F("' aria-current='true'><small>")
+            : F("'><small>");
 
         page += NAMES[id];
-        page += F("<b>");
+        page += F("</small><b>");
 
         addDuration(page, seconds);
 
@@ -700,14 +916,16 @@ static void handleHistoryPage()
             : F(" runs today</a>");
     }
 
-    page += F("</div><h2>");
-    page += NAMES[selected];
-    page += F(" log</h2>");
+    page += F("</div>");
 
     if (count == 0)
     {
-        page += F("<p class='muted'>No runs recorded yet. Each run of 3 seconds or more will appear here.</p>");
+        page += F("<div class='card'><h2>No runs yet</h2><p class='muted'>Each ");
+        page += NAMES[selected];
+        page += F(" run of 3 seconds or more will appear here.</p></div>");
     }
+
+    uint32_t shownDay = 0;
 
     for (uint8_t i = 0; i < count; i++)
     {
@@ -718,19 +936,51 @@ static void handleHistoryPage()
 
         const DateTime start(record.startTime);
 
-        char startText[40];
+        const uint32_t day =
+            record.startTime / 86400UL;
+
+        if (i == 0 || day != shownDay)
+        {
+            shownDay = day;
+
+            page += F("<h2 class='day'>");
+
+            if (day == today)
+            {
+                page += F("Today");
+            }
+            else if (day + 1 == today)
+            {
+                page += F("Yesterday");
+            }
+            else
+            {
+                char dayText[24];
+
+                snprintf(
+                    dayText,
+                    sizeof(dayText),
+                    "%u %s %u",
+                    static_cast<unsigned>(start.day()),
+                    MONTHS[(start.month() + 11) % 12],
+                    static_cast<unsigned>(start.year()));
+
+                page += dayText;
+            }
+
+            page += F("</h2>");
+        }
+
+        char startText[8];
 
         snprintf(
             startText,
             sizeof(startText),
-            "%u %s %u, %02u:%02u",
-            static_cast<unsigned>(start.day()),
-            MONTHS[(start.month() + 11) % 12],
-            static_cast<unsigned>(start.year()),
-            static_cast<unsigned>(start.hour()),
-            static_cast<unsigned>(start.minute()));
+            "%02u:%02u",
+            start.hour() % 24U,
+            start.minute() % 60U);
 
-        page += F("<div class='run'><div>");
+        page += F("<div class='log'><div>");
         page += startText;
         page += F("<b>");
 
@@ -763,11 +1013,9 @@ static void handleHistoryPage()
         page += F("</span></div>");
     }
 
-    page += F("<p class='muted'>Keeps the latest 40 runs of each motor.</p>");
-
     if (count > 0)
     {
-        page += F("<form method='POST' action='/clear-log' onsubmit=\"return confirm('Clear the ");
+        page += F("<p class='muted' style='margin-top:14px'>Keeps the latest 40 runs of each motor.</p><form method='POST' action='/clear-log' onsubmit=\"return confirm('Clear the ");
         page += NAMES[selected];
         page += F(" log? This cannot be undone.')\"><input type='hidden' name='m' value='");
         page += String(static_cast<unsigned>(selected));
@@ -776,16 +1024,7 @@ static void handleHistoryPage()
         page += F(" log</button></form>");
     }
 
-    page += F("</body></html>");
-
-    diagnosticServer.sendHeader(
-        "Cache-Control",
-        "no-store");
-
-    diagnosticServer.send(
-        200,
-        "text/html",
-        page);
+    sendPage(page, WebTab::HISTORY);
 }
 
 static void handleClearLog()
@@ -815,25 +1054,6 @@ static void handleClearLog()
 //==================================================
 // Web schedules: view, add, edit and delete
 //==================================================
-
-static const char SCHEDULES_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Municipal Schedules</title><style>
-*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
-h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
-.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
-.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
-.back{display:inline-flex;align-items:center;min-height:44px}
-.card{background:#1b272d;border-radius:10px;padding:14px;margin-top:14px}.card h2{margin:0;display:flex;justify-content:space-between;gap:10px}
-.card h2 b{color:#a3b1b8;font-size:15px}.card h2 b.on{color:#6fdba4}
-.times{display:flex;gap:10px;margin-top:12px}.times label{flex:1;min-width:0;font-size:14px;color:#c4cfd4}
-.times input{display:block;width:100%;height:52px;margin-top:4px;border:2px solid #60727b;border-radius:10px;background:#10191d;color:#fff;color-scheme:dark;font:600 18px system-ui,-apple-system,Roboto,Arial,sans-serif;padding:0 10px}
-.use{display:flex;align-items:center;gap:12px;min-height:48px;margin-top:8px}.use input{width:24px;height:24px;margin:0;accent-color:#6fdba4}
-.card .btn{margin-top:8px}.del{background:none;color:#ffb089;border:2px solid #ffb089;margin-top:10px}
-.ok{background:#12402b;color:#c5f2da}</style></head><body>
-<a class="back" href="/">Back to status</a><h1>Municipal schedules</h1>
-<p class="muted">In Auto, the municipal motor can run during these times, every day, until the underground tank is full.</p>)HTML";
 
 // Identifies a schedule by its contents, so an old page
 // cannot change the wrong one after the list has moved.
@@ -873,14 +1093,14 @@ static void addTimeInput(
 
     page += F("<label>");
     page += label;
-    page += F("<input type='time' required name='");
+    page += F("<input class='t' type='time' required name='");
     page += name;
     page += F("' value='");
     page += value;
     page += F("'></label>");
 }
 
-static void addScheduleFields(
+static void addTimeInputs(
     String &page,
     const MunicipalSchedule &schedule)
 {
@@ -900,14 +1120,104 @@ static void addScheduleFields(
         schedule.stopHour,
         schedule.stopMinute);
 
-    page += F("</div><label class='use'><input type='checkbox' name='on' value='1'");
+    page += F("</div>");
+}
 
-    if (schedule.enabled)
-    {
-        page += F(" checked");
-    }
+static void addHiddenField(
+    String &page,
+    const char *name,
+    const char *value)
+{
+    page += F("<input type='hidden' name='");
+    page += name;
+    page += F("' value='");
+    page += value;
+    page += F("'>");
+}
 
-    page += F(">Use this schedule</label>");
+static void addScheduleCard(
+    String &page,
+    uint8_t index,
+    bool active)
+{
+    const MunicipalSchedule &schedule =
+        settingsManager.getSchedule(index);
+
+    const String key = scheduleKey(schedule);
+
+    char number[4];
+    char start[6];
+    char stop[6];
+
+    snprintf(
+        number,
+        sizeof(number),
+        "%u",
+        static_cast<unsigned>(index + 1));
+
+    snprintf(
+        start,
+        sizeof(start),
+        "%02u:%02u",
+        schedule.startHour % 24U,
+        schedule.startMinute % 60U);
+
+    snprintf(
+        stop,
+        sizeof(stop),
+        "%02u:%02u",
+        schedule.stopHour % 24U,
+        schedule.stopMinute % 60U);
+
+    page += F("<section class='card' style='padding-bottom:6px'><div class='sch'><div><b>");
+    page += start;
+    page += F(" to ");
+    page += stop;
+
+    page += !schedule.enabled
+        ? F("</b><span class='muted'>Off")
+        : active
+            ? F("</b><span class='on'>Active now")
+            : F("</b><span class='muted'>Every day");
+
+    // One tap turns the schedule on or off.
+    page += F("</span></div><form method='POST' action='/schedule-save'>");
+
+    addHiddenField(page, "n", number);
+    addHiddenField(page, "k", key.c_str());
+    addHiddenField(page, "start", start);
+    addHiddenField(page, "stop", stop);
+    addHiddenField(
+        page,
+        "on",
+        schedule.enabled ? "0" : "1");
+
+    page += F("<button class='sw' role='switch' aria-checked='");
+    page += schedule.enabled
+        ? F("true' aria-label='Use schedule ")
+        : F("false' aria-label='Use schedule ");
+    page += number;
+    page += F("'></button></form></div><details><summary>Edit or delete</summary><form method='POST' action='/schedule-save'>");
+
+    addHiddenField(page, "n", number);
+    addHiddenField(page, "k", key.c_str());
+    addHiddenField(
+        page,
+        "on",
+        schedule.enabled ? "1" : "0");
+
+    addTimeInputs(page, schedule);
+
+    page += F("<button class='btn'>Save times</button></form><form method='POST' action='/schedule-delete' onsubmit=\"return confirm('Delete the ");
+    page += start;
+    page += F(" to ");
+    page += stop;
+    page += F(" schedule?')\">");
+
+    addHiddenField(page, "n", number);
+    addHiddenField(page, "k", key.c_str());
+
+    page += F("<button class='btn del' style='margin-bottom:10px'>Delete schedule</button></form></details></section>");
 }
 
 static void handleSchedulesPage()
@@ -918,92 +1228,48 @@ static void handleSchedulesPage()
         settingsManager.getScheduleCount();
 
     String page;
-    page.reserve(4200 + count * 1000);
+    page.reserve(3400 + count * 1500);
 
-    page += FPSTR(SCHEDULES_HEAD);
+    beginPage(page, "Municipal schedules");
+
+    page += F("<h1>Municipal schedules</h1><p class='muted'>In Auto, the municipal motor can run at these times until the underground tank is full.</p>");
 
     if (result == "added")
     {
-        page += F("<div class='alert ok' role='status'>Schedule added.</div>");
+        addMessage(page, true, "Schedule added.");
     }
     else if (result == "saved")
     {
-        page += F("<div class='alert ok' role='status'>Schedule saved.</div>");
+        addMessage(page, true, "Schedule saved.");
     }
     else if (result == "deleted")
     {
-        page += F("<div class='alert ok' role='status'>Schedule deleted.</div>");
+        addMessage(page, true, "Schedule deleted.");
     }
     else if (result == "time")
     {
-        page += F("<div class='alert' role='status'>Not saved. Enter a start and a stop time that are different.</div>");
+        addMessage(page, false, "Not saved. Enter a start and a stop time that are different.");
     }
     else if (result == "changed")
     {
-        page += F("<div class='alert' role='status'>Nothing was changed, because the list had been updated since you opened it. Here is the latest list.</div>");
+        addMessage(page, false, "Nothing was changed, because the list had been updated since you opened it. Here is the latest list.");
     }
     else if (result == "full")
     {
-        page += F("<div class='alert' role='status'>The list is full. Delete a schedule first.</div>");
+        addMessage(page, false, "The list is full. Delete a schedule first.");
     }
     else if (result == "error")
     {
-        page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
+        addMessage(page, false, "Could not save. Nothing was changed.");
     }
-
-    if (count == 0)
-    {
-        page += F("<p class='muted'><b>No schedules yet.</b> The municipal motor will not run in Auto until you add one.</p>");
-    }
-
-    const int8_t active =
-        municipalController.getActiveScheduleIndex();
 
     for (uint8_t i = 0; i < count; i++)
     {
-        const MunicipalSchedule &schedule =
-            settingsManager.getSchedule(i);
-
-        const String number(
-            static_cast<unsigned>(i + 1));
-
-        const String key = scheduleKey(schedule);
-
-        page += F("<div class='card'><h2>Schedule ");
-        page += number;
-
-        if (!schedule.enabled)
-        {
-            page += F("<b>Off</b>");
-        }
-        else if (i == active)
-        {
-            page += F("<b class='on'>Active now</b>");
-        }
-        else
-        {
-            page += F("<b class='on'>On</b>");
-        }
-
-        page += F("</h2><form method='POST' action='/schedule-save'><input type='hidden' name='n' value='");
-        page += number;
-        page += F("'><input type='hidden' name='k' value='");
-        page += key;
-        page += F("'>");
-
-        addScheduleFields(page, schedule);
-
-        page += F("<button class='btn'>Save schedule ");
-        page += number;
-        page += F("</button></form><form method='POST' action='/schedule-delete' onsubmit=\"return confirm('Delete schedule ");
-        page += number;
-        page += F("?')\"><input type='hidden' name='n' value='");
-        page += number;
-        page += F("'><input type='hidden' name='k' value='");
-        page += key;
-        page += F("'><button class='btn del'>Delete schedule ");
-        page += number;
-        page += F("</button></form></div>");
+        addScheduleCard(
+            page,
+            i,
+            i == municipalController
+                     .getActiveScheduleIndex());
     }
 
     if (count < MAX_SAVED_MUNICIPAL_SCHEDULES)
@@ -1017,27 +1283,24 @@ static void handleSchedulesPage()
             true
         };
 
-        page += F("<div class='card'><h2>Add a schedule</h2><form method='POST' action='/schedule-add'>");
+        // Open straight away when there is nothing else here.
+        page += count == 0
+            ? F("<details class='card' open><summary>Add your first schedule</summary>")
+            : F("<details class='card' style='padding:6px 16px'><summary>Add a schedule</summary>");
 
-        addScheduleFields(page, suggestion);
+        page += F("<form method='POST' action='/schedule-add'>");
 
-        page += F("<button class='btn'>Add schedule</button></form></div>");
+        addHiddenField(page, "on", "1");
+        addTimeInputs(page, suggestion);
+
+        page += F("<p class='muted'>If the stop time is earlier than the start time, it runs past midnight.</p><button class='btn' style='margin-bottom:10px'>Add schedule</button></form></details>");
     }
     else
     {
-        page += F("<p class='muted'>You have the maximum of 6 schedules. Delete one to add another.</p>");
+        page += F("<p class='muted' style='margin-top:14px'>You have the maximum of 6 schedules. Delete one to add another.</p>");
     }
 
-    page += F("<p class='muted'>If the stop time is earlier than the start time, the schedule runs past midnight.</p></body></html>");
-
-    diagnosticServer.sendHeader(
-        "Cache-Control",
-        "no-store");
-
-    diagnosticServer.send(
-        200,
-        "text/html",
-        page);
+    sendPage(page, WebTab::SCHEDULES);
 }
 
 static void redirectToSchedules(
@@ -1154,6 +1417,8 @@ static void finishScheduleChange(
     // at a different one, so send it back to the list.
     if (
         currentScreen == UIScreen::SCHEDULE_ACTIONS ||
+        currentScreen ==
+            UIScreen::SCHEDULE_DELETE_CONFIRM ||
         currentScreen == UIScreen::SCHEDULE_EDITOR ||
         currentScreen ==
             UIScreen::SCHEDULE_SAVE_CONFIRM)
@@ -1472,6 +1737,11 @@ static void startWifiDiagnostics()
     diagnosticServer.on(
         "/",
         handleDiagnosticPage);
+
+    diagnosticServer.on(
+        "/style.css",
+        HTTP_GET,
+        handleStyle);
 
     diagnosticServer.on(
         "/data",
@@ -2304,6 +2574,31 @@ static bool saveEditedRuntimeLimit()
 // Encoder handling
 //==================================================
 
+static constexpr unsigned long MENU_TIMEOUT_MS =
+    60UL * 1000UL;
+
+static bool isMenuScreen(
+    UIScreen screen)
+{
+    switch (screen)
+    {
+        case UIScreen::MAIN_MENU:
+        case UIScreen::SCHEDULE_LIST:
+        case UIScreen::SCHEDULE_ACTIONS:
+        case UIScreen::SCHEDULE_DELETE_CONFIRM:
+        case UIScreen::SCHEDULE_MESSAGE:
+        case UIScreen::OPERATING_MODE:
+        case UIScreen::SETTINGS_MENU:
+        case UIScreen::SETTINGS_LIMITS_MENU:
+        case UIScreen::SETTINGS_FIRMWARE:
+        case UIScreen::DIAGNOSTICS_MENU:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
 static void handleEncoder()
 {
     const int8_t direction =
@@ -2311,6 +2606,25 @@ static void handleEncoder()
 
     const bool buttonPressed =
         encoderManager.wasButtonPressed();
+
+    // Go back to the home screen when a menu is left open.
+    // Editing screens and live diagnostics stay open.
+    static unsigned long lastInputTime = 0;
+
+    if (direction != 0 || buttonPressed)
+    {
+        lastInputTime = millis();
+    }
+    else if (
+        isMenuScreen(currentScreen) &&
+        millis() - lastInputTime >=
+            MENU_TIMEOUT_MS)
+    {
+        selectedMainMenuItem = 0;
+        currentScreen = UIScreen::HOME;
+        displayRefreshRequired = true;
+        return;
+    }
 
     //--------------------------------------------------
     // Home
@@ -2502,27 +2816,14 @@ static void handleEncoder()
                 }
 
                 case 2:
-                {
-                    bool success =
-                        settingsManager
-                            .deleteSchedule(
-                                selectedScheduleIndex);
+                    deleteScheduleSelected = false;
 
-                    if (success)
-                    {
-                        success =
-                            settingsManager
-                                .saveSchedules();
-                    }
+                    currentScreen =
+                        UIScreen::
+                            SCHEDULE_DELETE_CONFIRM;
 
-                    selectedScheduleItem = 0;
-
-                    showTemporaryMessage(
-                        success
-                            ? "Schedule deleted"
-                            : "Delete failed");
+                    displayRefreshRequired = true;
                     break;
-                }
 
                 case 3:
                     currentScreen =
@@ -2530,6 +2831,56 @@ static void handleEncoder()
 
                     displayRefreshRequired = true;
                     break;
+            }
+        }
+
+        return;
+    }
+
+    //--------------------------------------------------
+    // Schedule delete confirmation
+    //--------------------------------------------------
+
+    if (
+        currentScreen ==
+        UIScreen::SCHEDULE_DELETE_CONFIRM)
+    {
+        if (direction != 0)
+        {
+            deleteScheduleSelected =
+                !deleteScheduleSelected;
+
+            displayRefreshRequired = true;
+        }
+
+        if (buttonPressed)
+        {
+            if (deleteScheduleSelected)
+            {
+                bool success =
+                    settingsManager.deleteSchedule(
+                        selectedScheduleIndex);
+
+                if (success)
+                {
+                    success =
+                        settingsManager
+                            .saveSchedules();
+                }
+
+                selectedScheduleItem = 0;
+
+                showTemporaryMessage(
+                    success
+                        ? "Schedule deleted"
+                        : "Delete failed");
+            }
+            else
+            {
+                currentScreen =
+                    UIScreen::SCHEDULE_ACTIONS;
+
+                displayRefreshRequired = true;
             }
         }
 
@@ -3090,8 +3441,9 @@ if (
     switch (currentScreen)
     {
         case UIScreen::MAIN_MENU:
-            oled.showMainMenu(
-                selectedMainMenuItem);
+                oled.showMainMenu(
+                selectedMainMenuItem,
+                manualModeActive);
             break;
 
         case UIScreen::SCHEDULE_LIST:
@@ -3105,6 +3457,13 @@ if (
                     selectedScheduleIndex),
                 selectedScheduleIndex,
                 selectedScheduleAction);
+            break;
+
+        case UIScreen::SCHEDULE_DELETE_CONFIRM:
+            oled.showScheduleDeleteConfirmation(
+                settingsManager.getSchedule(
+                    selectedScheduleIndex),
+                deleteScheduleSelected);
             break;
 
         case UIScreen::SCHEDULE_EDITOR:
@@ -3176,8 +3535,8 @@ case UIScreen::SETTINGS_LIMIT_EDITOR:
     {
         oled.showRuntimeLimitEditor(
             editedRuntimeType == 0
-                ? "OH MAX RUNTIME"
-                : "MUNICIPAL MAX",
+                ? "UG MOTOR LIMIT"
+                : "MUNICIPAL LIMIT",
             editedRuntimeMinutes);
     }
     break;
@@ -3195,7 +3554,7 @@ case UIScreen::SETTINGS_LIMIT_CONFIRM:
     {
         oled.showRuntimeLimitSaveConfirmation(
             editedRuntimeType == 0
-                ? "OH Pump"
+                ? "UG motor"
                 : "Municipal",
             editedRuntimeMinutes,
             saveRuntimeLimitSelected);

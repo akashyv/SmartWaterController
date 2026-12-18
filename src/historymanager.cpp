@@ -313,6 +313,18 @@ void HistoryManager::storeRun(
     save(pump);
 }
 
+uint32_t HistoryManager::getRunningSeconds(
+    PumpId pump) const
+{
+    const Watch &watch =
+        logs[static_cast<uint8_t>(pump)].watch;
+
+    return
+        watch.active
+            ? (millis() - watch.startMillis) / 1000UL
+            : 0;
+}
+
 bool HistoryManager::clear(
     PumpId pump)
 {

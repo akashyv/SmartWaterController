@@ -44,6 +44,105 @@ static const char *tankStateShort(TankState state)
     }
 }
 
+//==================================================
+// Menu drawing helpers
+//==================================================
+
+constexpr uint8_t CHARACTER_WIDTH = 6;
+
+static void startScreen(
+    const char *title)
+{
+    display.clearDisplay();
+
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+
+    display.setCursor(0, 0);
+    display.print(title);
+
+    display.drawLine(
+        0,
+        9,
+        OLED_WIDTH - 1,
+        9,
+        SSD1306_WHITE);
+}
+
+static void printRight(
+    const char *text,
+    int16_t rightEdge,
+    int16_t y)
+{
+    display.setCursor(
+        rightEdge -
+            static_cast<int16_t>(strlen(text)) *
+                CHARACTER_WIDTH,
+        y);
+
+    display.print(text);
+}
+
+// One menu line. The selected line is a solid bar, so it can
+// be seen at a glance, with its current value on the right.
+static void drawMenuRow(
+    int16_t y,
+    const char *label,
+    const char *value,
+    bool selected,
+    int16_t width = OLED_WIDTH)
+{
+    if (selected)
+    {
+        display.fillRect(
+            0,
+            y - 1,
+            width,
+            10,
+            SSD1306_WHITE);
+
+        display.setTextColor(SSD1306_BLACK);
+    }
+
+    display.setCursor(3, y);
+    display.print(label);
+
+    if (value != nullptr)
+    {
+        printRight(value, width - 2, y);
+    }
+
+    display.setTextColor(SSD1306_WHITE);
+}
+
+// The chosen answer is the solid one.
+static void drawYesNo(
+    bool yesSelected)
+{
+    display.fillRect(
+        yesSelected ? 0 : 66,
+        48,
+        62,
+        14,
+        SSD1306_WHITE);
+
+    display.setTextColor(
+        yesSelected
+            ? SSD1306_BLACK
+            : SSD1306_WHITE);
+    display.setCursor(22, 51);
+    display.print("YES");
+
+    display.setTextColor(
+        yesSelected
+            ? SSD1306_WHITE
+            : SSD1306_BLACK);
+    display.setCursor(91, 51);
+    display.print("NO");
+
+    display.setTextColor(SSD1306_WHITE);
+}
+
 bool Display::begin()
 {
     Wire.begin(I2C_SDA, I2C_SCL);
@@ -247,60 +346,76 @@ void Display::showHome(
     display.display();
 }
 
-void Display::showMainMenu(uint8_t selectedItem)
+void Display::showMainMenu(
+    uint8_t selectedItem,
+    bool manualMode)
 {
-    static const char *menuItems[] =
+    uint8_t activeSchedules = 0;
+
+    for (
+        uint8_t i = 0;
+        i < settingsManager.getScheduleCount();
+        i++)
     {
-        "Status",
+        if (settingsManager.getSchedule(i).enabled)
+        {
+            activeSchedules++;
+        }
+    }
+
+    char scheduleText[8];
+
+    snprintf(
+        scheduleText,
+        sizeof(scheduleText),
+        "%u ON",
+        static_cast<unsigned>(activeSchedules));
+
+    const bool needsAttention =
+        controller.isOHTimeoutLocked() ||
+        municipalController.isFaultLocked() ||
+        municipalController.isRuntimeLocked() ||
+        sensors.getOHState() == TankState::FAULT ||
+        sensors.getUGState() == TankState::FAULT;
+
+    startScreen("MENU");
+    printRight("PRESS TO OPEN", OLED_WIDTH, 0);
+
+    drawMenuRow(
+        13,
+        "Home Screen",
+        nullptr,
+        selectedItem == 0);
+
+    drawMenuRow(
+        23,
         "Schedules",
-        "Operating Mode",
+        activeSchedules > 0
+            ? scheduleText
+            : "NONE ON",
+        selectedItem == 1);
+
+    drawMenuRow(
+        33,
+        "Mode",
+        manualMode
+            ? "MANUAL"
+            : "AUTO",
+        selectedItem == 2);
+
+    drawMenuRow(
+        43,
         "Settings",
-        "Diagnostics"
-    };
+        nullptr,
+        selectedItem == 3);
 
-    constexpr uint8_t menuItemCount =
-        sizeof(menuItems) / sizeof(menuItems[0]);
-
-    if (selectedItem >= menuItemCount)
-    {
-        selectedItem = 0;
-    }
-
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
-
-    // Title
-    display.setCursor(0, 0);
-    display.println("MAIN MENU");
-
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
-
-    // Menu items
-    for (uint8_t index = 0;
-         index < menuItemCount;
-         index++)
-    {
-        const int16_t y = 13 + (index * 10);
-
-        display.setCursor(0, y);
-
-        if (index == selectedItem)
-        {
-            display.print(">");
-        }
-        else
-        {
-            display.print(" ");
-        }
-
-        display.print(menuItems[index]);
-    }
+    drawMenuRow(
+        53,
+        "Diagnostics",
+        needsAttention
+            ? "CHECK!"
+            : "OK",
+        selectedItem == 4);
 
     display.display();
 }
@@ -364,34 +479,38 @@ void Display::showScheduleList(
         selectedItem = 0;
     }
 
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
+    constexpr uint8_t VISIBLE_ROWS = 5;
 
-    display.setCursor(0, 0);
-    display.print("SCHEDULES ");
-    display.print(scheduleCount);
-    display.print("/");
-    display.print(
-        MAX_SAVED_MUNICIPAL_SCHEDULES);
+    startScreen("SCHEDULES");
 
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
+    char countText[8];
 
-    uint8_t firstVisible = 0;
+    snprintf(
+        countText,
+        sizeof(countText),
+        "%u/%u",
+        static_cast<unsigned>(scheduleCount),
+        static_cast<unsigned>(
+            MAX_SAVED_MUNICIPAL_SCHEDULES));
 
-    if (selectedItem >= 5)
-    {
-        firstVisible = selectedItem - 4;
-    }
+    printRight(countText, OLED_WIDTH, 0);
+
+    const bool scrolls =
+        totalItems > VISIBLE_ROWS;
+
+    const int16_t width =
+        scrolls
+            ? OLED_WIDTH - 5
+            : OLED_WIDTH;
+
+    const uint8_t firstVisible =
+        selectedItem >= VISIBLE_ROWS
+            ? selectedItem - (VISIBLE_ROWS - 1)
+            : 0;
 
     for (
         uint8_t row = 0;
-        row < 5;
+        row < VISIBLE_ROWS;
         row++)
     {
         const uint8_t itemIndex =
@@ -402,14 +521,9 @@ void Display::showScheduleList(
             break;
         }
 
-        display.setCursor(
-            0,
-            13 + row * 10);
-
-        display.print(
-            itemIndex == selectedItem
-                ? ">"
-                : " ");
+        const int16_t y = 13 + row * 10;
+        const bool selected =
+            itemIndex == selectedItem;
 
         if (itemIndex < scheduleCount)
         {
@@ -417,27 +531,60 @@ void Display::showScheduleList(
                 settingsManager.getSchedule(
                     itemIndex);
 
-            display.printf(
-                "S%u %02u:%02u-%02u:%02u",
-                itemIndex + 1,
-                schedule.startHour,
-                schedule.startMinute,
-                schedule.stopHour,
-                schedule.stopMinute);
+            char times[16];
 
-            display.print(
+            snprintf(
+                times,
+                sizeof(times),
+                "%02u:%02u-%02u:%02u",
+                schedule.startHour % 24U,
+                schedule.startMinute % 60U,
+                schedule.stopHour % 24U,
+                schedule.stopMinute % 60U);
+
+            drawMenuRow(
+                y,
+                times,
                 schedule.enabled
-                    ? " E"
-                    : " D");
-        }
-        else if (itemIndex == scheduleCount)
-        {
-            display.print("+ Add Schedule");
+                    ? "ON"
+                    : "OFF",
+                selected,
+                width);
         }
         else
         {
-            display.print("< Back");
+            drawMenuRow(
+                y,
+                itemIndex == scheduleCount
+                    ? "+ Add Schedule"
+                    : "< Back",
+                nullptr,
+                selected,
+                width);
         }
+    }
+
+    // Shows that the list continues above or below.
+    if (scrolls)
+    {
+        constexpr int16_t TRACK_TOP = 12;
+        constexpr int16_t TRACK_HEIGHT = 50;
+
+        const int16_t barHeight =
+            TRACK_HEIGHT * VISIBLE_ROWS / totalItems;
+
+        const int16_t barTop =
+            TRACK_TOP +
+            (TRACK_HEIGHT - barHeight) *
+                firstVisible /
+                (totalItems - VISIBLE_ROWS);
+
+        display.fillRect(
+            OLED_WIDTH - 3,
+            barTop,
+            3,
+            barHeight,
+            SSD1306_WHITE);
     }
 
     display.display();
@@ -448,60 +595,96 @@ void Display::showScheduleActions(
     uint8_t scheduleIndex,
     uint8_t selectedAction)
 {
-    static const char *actions[] =
-    {
-        "Edit",
-        "Enable/Disable",
-        "Delete",
-        "Back"
-    };
+    char title[16];
+    char times[20];
 
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
+    snprintf(
+        title,
+        sizeof(title),
+        "SCHEDULE %u",
+        static_cast<unsigned>(scheduleIndex + 1));
 
-    display.setCursor(0, 0);
-    display.print("SCHEDULE ");
-    display.print(scheduleIndex + 1);
-
-    display.setCursor(70, 0);
-    display.print(
-        schedule.enabled
-            ? "ENABLED"
-            : "DISABLED");
-
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
-
-    display.setCursor(0, 12);
-
-    display.printf(
+    snprintf(
+        times,
+        sizeof(times),
         "%02u:%02u to %02u:%02u",
-        schedule.startHour,
-        schedule.startMinute,
-        schedule.stopHour,
-        schedule.stopMinute);
+        schedule.startHour % 24U,
+        schedule.startMinute % 60U,
+        schedule.stopHour % 24U,
+        schedule.stopMinute % 60U);
 
-    for (
-        uint8_t index = 0;
-        index < 4;
-        index++)
-    {
-        display.setCursor(
-            0,
-            25 + index * 9);
+    startScreen(title);
 
-        display.print(
-            index == selectedAction
-                ? ">"
-                : " ");
+    printRight(
+        schedule.enabled
+            ? "ON"
+            : "OFF",
+        OLED_WIDTH,
+        0);
 
-        display.print(actions[index]);
-    }
+    display.setCursor(3, 12);
+    display.print(times);
+
+    drawMenuRow(
+        23,
+        "Edit Times",
+        nullptr,
+        selectedAction == 0);
+
+    drawMenuRow(
+        33,
+        schedule.enabled
+            ? "Turn Off"
+            : "Turn On",
+        nullptr,
+        selectedAction == 1);
+
+    drawMenuRow(
+        43,
+        "Delete",
+        nullptr,
+        selectedAction == 2);
+
+    drawMenuRow(
+        53,
+        "< Back",
+        nullptr,
+        selectedAction == 3);
+
+    display.display();
+}
+
+void Display::showScheduleDeleteConfirmation(
+    const MunicipalSchedule &schedule,
+    bool deleteSelected)
+{
+    char times[20];
+
+    snprintf(
+        times,
+        sizeof(times),
+        "%02u:%02u to %02u:%02u",
+        schedule.startHour % 24U,
+        schedule.startMinute % 60U,
+        schedule.stopHour % 24U,
+        schedule.stopMinute % 60U);
+
+    startScreen("DELETE SCHEDULE?");
+
+    display.setCursor(3, 17);
+    display.print(times);
+
+    drawMenuRow(
+        36,
+        "No, Keep It",
+        nullptr,
+        !deleteSelected);
+
+    drawMenuRow(
+        48,
+        "Yes, Delete",
+        nullptr,
+        deleteSelected);
 
     display.display();
 }
@@ -580,7 +763,7 @@ void Display::showScheduleEditor(
 
     display.setTextSize(1);
     display.setCursor(0, 55);
-    display.print("Rotate: Change Press: Next");
+    display.print("Turn:Set  Press:Next");
 
     display.display();
 }
@@ -620,19 +803,7 @@ void Display::showScheduleSaveConfirmation(
             ? "ENABLED"
             : "DISABLED");
 
-    display.setCursor(18, 44);
-
-    if (saveSelected)
-    {
-        display.print("> YES    NO");
-    }
-    else
-    {
-        display.print("  YES  > NO");
-    }
-
-    display.setCursor(0, 55);
-    display.print("Rotate + Press");
+    drawYesNo(saveSelected);
 
     display.display();
 }
@@ -705,7 +876,7 @@ void Display::showManualMode(
     //--------------------------------------------------
 
     display.setCursor(0, 24);
-    display.print("R1-R3:ON");
+    display.print("MOTORS:ON");
 
     display.setCursor(66, 24);
     display.print("SCH:OFF");
@@ -738,7 +909,7 @@ void Display::showManualMode(
     // Menu instruction
     //--------------------------------------------------
 
-    display.setCursor(0, 57);
+    display.setCursor(0, 56);
     display.print("Press knob: Menu");
 
     display.display();
@@ -747,53 +918,50 @@ void Display::showManualMode(
 void Display::showDiagnosticsMenu(
     uint8_t selectedItem)
 {
-    static const char *items[] =
-    {
-        "Tank Sensors",
-        "Relay Status",
+    const bool probeFault =
+        sensors.getOHState() == TankState::FAULT ||
+        sensors.getUGState() == TankState::FAULT;
+
+    const bool locked =
+        controller.isOHTimeoutLocked() ||
+        municipalController.isFaultLocked() ||
+        municipalController.isRuntimeLocked();
+
+    startScreen("DIAGNOSTICS");
+
+    drawMenuRow(
+        13,
+        "Tank Probes",
+        probeFault
+            ? "FAULT"
+            : "OK",
+        selectedItem == 0);
+
+    drawMenuRow(
+        23,
+        "Relays",
+        nullptr,
+        selectedItem == 1);
+
+    drawMenuRow(
+        33,
         "System Locks",
-        "RTC Status",
-        "Back"
-    };
+        locked
+            ? "LOCKED"
+            : "CLEAR",
+        selectedItem == 2);
 
-    constexpr uint8_t itemCount =
-        sizeof(items) / sizeof(items[0]);
+    drawMenuRow(
+        43,
+        "Clock",
+        nullptr,
+        selectedItem == 3);
 
-    if (selectedItem >= itemCount)
-    {
-        selectedItem = 0;
-    }
-
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
-
-    display.setCursor(0, 0);
-    display.println("DIAGNOSTICS");
-
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
-
-    for (
-        uint8_t index = 0;
-        index < itemCount;
-        index++)
-    {
-        display.setCursor(
-            0,
-            13 + index * 10);
-
-        display.print(
-            index == selectedItem
-                ? ">"
-                : " ");
-
-        display.print(items[index]);
-    }
+    drawMenuRow(
+        53,
+        "< Back",
+        nullptr,
+        selectedItem == 4);
 
     display.display();
 }
@@ -977,19 +1145,7 @@ void Display::showLockClearConfirmation(
     display.setCursor(0, 27);
     display.println("OH probes first.");
 
-    display.setCursor(17, 43);
-
-    if (clearSelected)
-    {
-        display.print("> YES    NO");
-    }
-    else
-    {
-        display.print("  YES  > NO");
-    }
-
-    display.setCursor(0, 55);
-    display.print("Rotate + Press");
+    drawYesNo(clearSelected);
 
     display.display();
 }
@@ -1085,49 +1241,24 @@ void Display::showSettingsMenu(
 {
     static const char *items[] =
     {
-        "Set Date & Time",
-        "Runtime Limits",
+        "Date & Time",
+        "Time Limits",
         "Firmware Info",
-        "Back"
+        "< Back"
     };
 
-    constexpr uint8_t itemCount =
-        sizeof(items) / sizeof(items[0]);
-
-    if (selectedItem >= itemCount)
-    {
-        selectedItem = 0;
-    }
-
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
-
-    display.setCursor(0, 0);
-    display.println("SETTINGS");
-
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
+    startScreen("SETTINGS");
 
     for (
         uint8_t index = 0;
-        index < itemCount;
+        index < 4;
         index++)
     {
-        display.setCursor(
-            0,
-            15 + index * 11);
-
-        display.print(
-            index == selectedItem
-                ? ">"
-                : " ");
-
-        display.print(items[index]);
+        drawMenuRow(
+            14 + index * 12,
+            items[index],
+            nullptr,
+            index == selectedItem);
     }
 
     display.display();
@@ -1186,7 +1317,7 @@ void Display::showDateTimeEditor(
         minute);
 
     display.setCursor(0, 56);
-    display.print("Rotate:Change Press:Next");
+    display.print("Turn:Set  Press:Next");
 
     display.display();
 }
@@ -1228,19 +1359,7 @@ void Display::showDateTimeSaveConfirmation(
         hour,
         minute);
 
-    display.setCursor(17, 44);
-
-    if (saveSelected)
-    {
-        display.print("> YES    NO");
-    }
-    else
-    {
-        display.print("  YES  > NO");
-    }
-
-    display.setCursor(0, 55);
-    display.print("Rotate + Press");
+    drawYesNo(saveSelected);
 
     display.display();
 }
@@ -1251,94 +1370,55 @@ void Display::showRuntimeLimitsMenu(
     uint16_t municipalRuntimeMinutes,
     uint16_t autoStartDelaySeconds)
 {
-    constexpr uint8_t itemCount = 4;
+    char ohText[12];
+    char municipalText[12];
+    char waitText[12];
 
-    if (selectedItem >= itemCount)
-    {
-        selectedItem = 0;
-    }
+    snprintf(
+        ohText,
+        sizeof(ohText),
+        "%u min",
+        static_cast<unsigned>(ohRuntimeMinutes));
 
-    display.clearDisplay();
-    display.setTextColor(SSD1306_WHITE);
-    display.setTextSize(1);
+    snprintf(
+        municipalText,
+        sizeof(municipalText),
+        "%u min",
+        static_cast<unsigned>(
+            municipalRuntimeMinutes));
 
-    display.setCursor(0, 0);
-    display.println("RUNTIME LIMITS");
+    snprintf(
+        waitText,
+        sizeof(waitText),
+        "%u sec",
+        static_cast<unsigned>(
+            autoStartDelaySeconds));
 
-    display.drawLine(
-        0,
-        9,
-        OLED_WIDTH - 1,
-        9,
-        SSD1306_WHITE);
+    startScreen("TIME LIMITS");
 
-    //--------------------------------------------------
-    // OH pump runtime
-    //--------------------------------------------------
+    drawMenuRow(
+        14,
+        "UG Motor",
+        ohText,
+        selectedItem == 0);
 
-    display.setCursor(0, 12);
+    drawMenuRow(
+        26,
+        "Municipal",
+        municipalText,
+        selectedItem == 1);
 
-    display.print(
-        selectedItem == 0
-            ? ">"
-            : " ");
+    drawMenuRow(
+        38,
+        "Power Wait",
+        waitText,
+        selectedItem == 2);
 
-    display.print("OH Pump: ");
-    display.print(ohRuntimeMinutes);
-    display.println(" min");
-
-    //--------------------------------------------------
-    // Municipal runtime
-    //--------------------------------------------------
-
-    display.setCursor(0, 23);
-
-    display.print(
-        selectedItem == 1
-            ? ">"
-            : " ");
-
-    display.print("Municipal: ");
-    display.print(municipalRuntimeMinutes);
-    display.println(" min");
-
-    //--------------------------------------------------
-    // AUTO wait after power returns
-    //--------------------------------------------------
-
-    display.setCursor(0, 34);
-
-    display.print(
-        selectedItem == 2
-            ? ">"
-            : " ");
-
-    display.print("Power wait: ");
-    display.print(autoStartDelaySeconds);
-    display.println(" sec");
-
-    //--------------------------------------------------
-    // Back
-    //--------------------------------------------------
-
-    display.setCursor(0, 45);
-
-    display.print(
-        selectedItem == 3
-            ? ">"
-            : " ");
-
-    display.print("Back");
-
-    //--------------------------------------------------
-    // Fixed sensor debounce information
-    //--------------------------------------------------
-
-    display.setCursor(0, 56);
-    display.print("Sensor delay: ");
-    display.print(
-        SENSOR_DEBOUNCE_MS / 1000UL);
-    display.print(" sec");
+    drawMenuRow(
+        50,
+        "< Back",
+        nullptr,
+        selectedItem == 3);
 
     display.display();
 }
@@ -1374,7 +1454,7 @@ void Display::showRuntimeLimitEditor(
 
     display.setTextSize(1);
     display.setCursor(0, 55);
-    display.print("Rotate:Change Press:Next");
+    display.print("Turn:Set  Press:Next");
 
     display.display();
 }
@@ -1407,19 +1487,7 @@ void Display::showRuntimeLimitSaveConfirmation(
     display.print(value);
     display.println(unit);
 
-    display.setCursor(17, 43);
-
-    if (saveSelected)
-    {
-        display.print("> YES    NO");
-    }
-    else
-    {
-        display.print("  YES  > NO");
-    }
-
-    display.setCursor(0, 55);
-    display.print("Rotate + Press");
+    drawYesNo(saveSelected);
 
     display.display();
 }

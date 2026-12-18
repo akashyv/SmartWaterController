@@ -56,6 +56,10 @@ public:
         PumpId pump,
         uint8_t index) const;
 
+    // How long the motor has been on. 0 when it is off.
+    uint32_t getRunningSeconds(
+        PumpId pump) const;
+
     // Erases one motor's log, including the saved copy. A run
     // in progress is added again on the next update.
     bool clear(
