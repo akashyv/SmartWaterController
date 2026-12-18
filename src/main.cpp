@@ -113,9 +113,10 @@ static bool saveDateTimeSelected = true;
 
 static constexpr uint16_t MIN_RUNTIME_MINUTES = 5;
 static constexpr uint16_t MAX_RUNTIME_MINUTES = 180;
-static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 3;
+static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 4;
 
 static uint8_t selectedRuntimeLimitItem = 0;
+// 0 = OH runtime, 1 = municipal runtime, 2 = AUTO start delay
 static uint8_t editedRuntimeType = 0;
 static uint16_t editedRuntimeMinutes = 90;
 static bool saveRuntimeLimitSelected = true;
@@ -283,7 +284,8 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 <div class="row"><span>Municipal fault</span><b id="muf">-</b></div>
 <h2>Limits</h2>
 <div class="row"><span>Motor</span><b id="ohr">-</b></div>
-<div class="row"><span>Municipal</span><b id="mur">-</b></div></div>
+<div class="row"><span>Municipal</span><b id="mur">-</b></div>
+<div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
 <a class="btn" href="/settings">Settings</a>
 <script>
 var T=["Empty","Normal","Full","Fault"];
@@ -298,7 +300,7 @@ S("main",d.main?"On":"Off",d.main?"on":"off");S("mun",d.mun?"On":"Off",d.mun?"on
 S("sch",d.sch?"Schedule "+d.sch:"None");
 S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
 S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
-S("ohr",d.ohr+" min");S("mur",d.mur+" min");
+S("ohr",d.ohr+" min");S("mur",d.mur+" min");S("wait",d.wait+" sec");
 A(d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
 d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
 d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
@@ -337,7 +339,7 @@ static void handleStatusData()
         "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
         "\"main\":%d,\"mun\":%d,\"sch\":%d,"
         "\"ohl\":%d,\"ref\":%d,\"mul\":%d,\"muf\":%d,"
-        "\"ohr\":%u,\"mur\":%u}",
+        "\"ohr\":%u,\"mur\":%u,\"wait\":%u}",
         manualModeActive ? 1 : 0,
         static_cast<unsigned>(now.hour()),
         static_cast<unsigned>(now.minute()),
@@ -358,7 +360,9 @@ static void handleStatusData()
         static_cast<unsigned>(
             settingsManager.getOHRuntimeMinutes()),
         static_cast<unsigned>(
-            settingsManager.getMunicipalRuntimeMinutes()));
+            settingsManager.getMunicipalRuntimeMinutes()),
+        static_cast<unsigned>(
+            settingsManager.getAutoStartDelaySeconds()));
 
     diagnosticServer.sendHeader(
         "Cache-Control",
@@ -387,14 +391,16 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 .n button,.n input{width:52px;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;font:24px system-ui,-apple-system,Roboto,Arial,sans-serif;text-align:center;padding:0}
 .n input{width:72px;font-size:21px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
 .ok{background:#12402b;color:#c5f2da}.danger{background:#ffb089;margin-top:14px}</style>
-<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(5,Math.min(180,v))}</script>
+<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(+e.min,Math.min(+e.max,v))}</script>
 </head><body><a class="back" href="/">Back to status</a><h1>Settings</h1>)HTML";
 
 static void addRuntimeField(
     String &page,
     const char *id,
     const char *label,
-    uint16_t minutes)
+    uint16_t value,
+    uint16_t minimum,
+    uint16_t maximum)
 {
     page += F("<div class='f'><label for='");
     page += id;
@@ -402,12 +408,16 @@ static void addRuntimeField(
     page += label;
     page += F("</label><div class='n'><button type='button' aria-label='Less' onclick=\"step('");
     page += id;
-    page += F("',-5)\">&minus;</button><input type='number' inputmode='numeric' min='5' max='180' required id='");
+    page += F("',-5)\">&minus;</button><input type='number' inputmode='numeric' min='");
+    page += String(minimum);
+    page += F("' max='");
+    page += String(maximum);
+    page += F("' required id='");
     page += id;
     page += F("' name='");
     page += id;
     page += F("' value='");
-    page += String(minutes);
+    page += String(value);
     page += F("'><button type='button' aria-label='More' onclick=\"step('");
     page += id;
     page += F("',5)\">+</button></div></div>");
@@ -418,13 +428,13 @@ static void handleSettingsPage()
     const String result = diagnosticServer.arg("r");
 
     String page;
-    page.reserve(4800);
+    page.reserve(5600);
 
     page += FPSTR(SETTINGS_HEAD);
 
     if (result == "saved")
     {
-        page += F("<div class='alert ok' role='status'>Time limits saved.</div>");
+        page += F("<div class='alert ok' role='status'>Settings saved.</div>");
     }
     else if (result == "cleared")
     {
@@ -432,7 +442,7 @@ static void handleSettingsPage()
     }
     else if (result == "range")
     {
-        page += F("<div class='alert' role='status'>Not saved. Enter whole minutes from 5 to 180.</div>");
+        page += F("<div class='alert' role='status'>Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.</div>");
     }
     else if (result == "error")
     {
@@ -445,15 +455,29 @@ static void handleSettingsPage()
         page,
         "oh",
         "Motor",
-        settingsManager.getOHRuntimeMinutes());
+        settingsManager.getOHRuntimeMinutes(),
+        MIN_RUNTIME_MINUTES,
+        MAX_RUNTIME_MINUTES);
 
     addRuntimeField(
         page,
         "mun",
         "Municipal",
-        settingsManager.getMunicipalRuntimeMinutes());
+        settingsManager.getMunicipalRuntimeMinutes(),
+        MIN_RUNTIME_MINUTES,
+        MAX_RUNTIME_MINUTES);
 
-    page += F("<button class='btn'>Save limits</button></form>");
+    page += F("<h2>Wait after power returns, in seconds</h2><p class='muted'>Extra time Auto waits before it can start a pump. 0 means no extra wait. Used the next time the power comes back. Choose 0 to 120.</p>");
+
+    addRuntimeField(
+        page,
+        "wait",
+        "Wait",
+        settingsManager.getAutoStartDelaySeconds(),
+        MIN_AUTO_START_DELAY_S,
+        MAX_AUTO_START_DELAY_S);
+
+    page += F("<button class='btn'>Save settings</button></form>");
 
     if (controller.isOHTimeoutLocked())
     {
@@ -488,9 +512,11 @@ static void redirectToSettings(
 }
 
 // Accepts only plain digits within the allowed range.
-static bool parseRuntimeMinutes(
+static bool parseSetting(
     const String &text,
-    uint16_t &minutes)
+    uint16_t minimum,
+    uint16_t maximum,
+    uint16_t &result)
 {
     if (text.length() < 1 || text.length() > 3)
     {
@@ -510,13 +536,13 @@ static bool parseRuntimeMinutes(
     }
 
     if (
-        value < MIN_RUNTIME_MINUTES ||
-        value > MAX_RUNTIME_MINUTES)
+        value < minimum ||
+        value > maximum)
     {
         return false;
     }
 
-    minutes = value;
+    result = value;
 
     return true;
 }
@@ -525,14 +551,24 @@ static void handleSaveLimits()
 {
     uint16_t ohMinutes = 0;
     uint16_t municipalMinutes = 0;
+    uint16_t delaySeconds = 0;
 
     if (
-        !parseRuntimeMinutes(
+        !parseSetting(
             diagnosticServer.arg("oh"),
+            MIN_RUNTIME_MINUTES,
+            MAX_RUNTIME_MINUTES,
             ohMinutes) ||
-        !parseRuntimeMinutes(
+        !parseSetting(
             diagnosticServer.arg("mun"),
-            municipalMinutes))
+            MIN_RUNTIME_MINUTES,
+            MAX_RUNTIME_MINUTES,
+            municipalMinutes) ||
+        !parseSetting(
+            diagnosticServer.arg("wait"),
+            MIN_AUTO_START_DELAY_S,
+            MAX_AUTO_START_DELAY_S,
+            delaySeconds))
     {
         redirectToSettings("range");
         return;
@@ -544,15 +580,28 @@ static void handleSaveLimits()
     const uint16_t previousMunicipal =
         settingsManager.getMunicipalRuntimeMinutes();
 
+    const uint16_t previousDelay =
+        settingsManager.getAutoStartDelaySeconds();
+
     settingsManager.setOHRuntimeMinutes(ohMinutes);
     settingsManager.setMunicipalRuntimeMinutes(
         municipalMinutes);
+    settingsManager.setAutoStartDelaySeconds(
+        delaySeconds);
 
-    if (!settingsManager.saveRuntimeLimits())
+    const bool saved =
+        settingsManager.saveRuntimeLimits() &&
+        settingsManager.saveAutoStartDelay();
+
+    if (!saved)
     {
+        // Put back the previous values, in memory and storage.
         settingsManager.setOHRuntimeMinutes(previousOH);
         settingsManager.setMunicipalRuntimeMinutes(
             previousMunicipal);
+        settingsManager.setAutoStartDelaySeconds(
+            previousDelay);
+        settingsManager.saveRuntimeLimits();
 
         redirectToSettings("error");
         return;
@@ -1316,7 +1365,9 @@ static void startRuntimeLimitEditor(uint8_t runtimeType)
     editedRuntimeMinutes =
         editedRuntimeType == 0
             ? settingsManager.getOHRuntimeMinutes()
-            : settingsManager.getMunicipalRuntimeMinutes();
+        : editedRuntimeType == 1
+            ? settingsManager.getMunicipalRuntimeMinutes()
+            : settingsManager.getAutoStartDelaySeconds();
 
     saveRuntimeLimitSelected = true;
     currentScreen = UIScreen::SETTINGS_LIMIT_EDITOR;
@@ -1334,13 +1385,23 @@ static void adjustRuntimeLimit(int8_t direction)
         static_cast<int>(editedRuntimeMinutes) +
         direction;
 
-    if (newValue < MIN_RUNTIME_MINUTES)
+    const int minimum =
+        editedRuntimeType == 2
+            ? MIN_AUTO_START_DELAY_S
+            : MIN_RUNTIME_MINUTES;
+
+    const int maximum =
+        editedRuntimeType == 2
+            ? MAX_AUTO_START_DELAY_S
+            : MAX_RUNTIME_MINUTES;
+
+    if (newValue < minimum)
     {
-        newValue = MAX_RUNTIME_MINUTES;
+        newValue = maximum;
     }
-    else if (newValue > MAX_RUNTIME_MINUTES)
+    else if (newValue > maximum)
     {
-        newValue = MIN_RUNTIME_MINUTES;
+        newValue = minimum;
     }
 
     editedRuntimeMinutes =
@@ -1351,6 +1412,14 @@ static void adjustRuntimeLimit(int8_t direction)
 
 static bool saveEditedRuntimeLimit()
 {
+    if (editedRuntimeType == 2)
+    {
+        return
+            settingsManager.setAutoStartDelaySeconds(
+                editedRuntimeMinutes) &&
+            settingsManager.saveAutoStartDelay();
+    }
+
     bool success =
         editedRuntimeType == 0
             ? settingsManager.setOHRuntimeMinutes(
@@ -1993,6 +2062,10 @@ if (
             {
                 startRuntimeLimitEditor(1);
             }
+            else if (selectedRuntimeLimitItem == 2)
+            {
+                startRuntimeLimitEditor(2);
+            }
             else
             {
                 currentScreen =
@@ -2222,24 +2295,47 @@ case UIScreen::SETTINGS_LIMITS_MENU:
     oled.showRuntimeLimitsMenu(
         selectedRuntimeLimitItem,
         settingsManager.getOHRuntimeMinutes(),
-        settingsManager.getMunicipalRuntimeMinutes());
+        settingsManager.getMunicipalRuntimeMinutes(),
+        settingsManager.getAutoStartDelaySeconds());
     break;
 
 case UIScreen::SETTINGS_LIMIT_EDITOR:
-    oled.showRuntimeLimitEditor(
-        editedRuntimeType == 0
-            ? "OH MAX RUNTIME"
-            : "MUNICIPAL MAX",
-        editedRuntimeMinutes);
+    if (editedRuntimeType == 2)
+    {
+        oled.showRuntimeLimitEditor(
+            "POWER WAIT",
+            editedRuntimeMinutes,
+            "AUTO wait at power on",
+            " sec");
+    }
+    else
+    {
+        oled.showRuntimeLimitEditor(
+            editedRuntimeType == 0
+                ? "OH MAX RUNTIME"
+                : "MUNICIPAL MAX",
+            editedRuntimeMinutes);
+    }
     break;
 
 case UIScreen::SETTINGS_LIMIT_CONFIRM:
-    oled.showRuntimeLimitSaveConfirmation(
-        editedRuntimeType == 0
-            ? "OH Pump"
-            : "Municipal",
-        editedRuntimeMinutes,
-        saveRuntimeLimitSelected);
+    if (editedRuntimeType == 2)
+    {
+        oled.showRuntimeLimitSaveConfirmation(
+            "Power wait",
+            editedRuntimeMinutes,
+            saveRuntimeLimitSelected,
+            " seconds");
+    }
+    else
+    {
+        oled.showRuntimeLimitSaveConfirmation(
+            editedRuntimeType == 0
+                ? "OH Pump"
+                : "Municipal",
+            editedRuntimeMinutes,
+            saveRuntimeLimitSelected);
+    }
     break;
 
 case UIScreen::SETTINGS_FIRMWARE:
@@ -2392,7 +2488,9 @@ if (manualModeActive)
 
     if (
         !powerOnDelayDone &&
-        millis() >= AUTO_POWER_ON_DELAY_MS)
+        millis() >=
+            settingsManager.getAutoStartDelaySeconds() *
+                1000UL)
     {
         powerOnDelayDone = true;
 

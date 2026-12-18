@@ -90,10 +90,14 @@ constexpr uint16_t SENSOR_DEBOUNCE_MS = 3000;
 constexpr uint32_t START_CONFIRM_MS = 1500;
 constexpr uint32_t STOP_CONFIRM_MS  = 1500;
 
-// After power returns, AUTO waits this long before it may
-// start any pump, so a flickering supply does not keep
-// restarting the motor. MANUAL is not affected.
-constexpr uint32_t AUTO_POWER_ON_DELAY_MS = 5000;
+// Optional wait after power returns, before AUTO may start
+// any pump. 0 = no extra wait. A longer wait stops a
+// flickering supply from restarting the motor repeatedly.
+// MANUAL is not affected.
+// Adjustable from the OLED menu and the web page.
+constexpr uint16_t DEFAULT_AUTO_START_DELAY_S = 0;
+constexpr uint16_t MIN_AUTO_START_DELAY_S = 0;
+constexpr uint16_t MAX_AUTO_START_DELAY_S = 120;
 
 // Bench-test OH pump maximum runtime
 constexpr uint32_t MAX_OH_PUMP_RUN_MS =

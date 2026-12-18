@@ -89,16 +89,20 @@ public:
     void showRuntimeLimitsMenu(
         uint8_t selectedItem,
         uint16_t ohRuntimeMinutes,
-        uint16_t municipalRuntimeMinutes);
+        uint16_t municipalRuntimeMinutes,
+        uint16_t autoStartDelaySeconds);
 
     void showRuntimeLimitEditor(
         const char *title,
-        uint16_t runtimeMinutes);
+        uint16_t value,
+        const char *caption = "Maximum runtime",
+        const char *unit = " min");
 
     void showRuntimeLimitSaveConfirmation(
         const char *title,
-        uint16_t runtimeMinutes,
-        bool saveSelected);
+        uint16_t value,
+        bool saveSelected,
+        const char *unit = " minutes");
 
     void showFirmwareInfo(
         uint8_t scheduleCount,

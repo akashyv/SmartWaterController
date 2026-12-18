@@ -1243,9 +1243,10 @@ void Display::showDateTimeSaveConfirmation(
 void Display::showRuntimeLimitsMenu(
     uint8_t selectedItem,
     uint16_t ohRuntimeMinutes,
-    uint16_t municipalRuntimeMinutes)
+    uint16_t municipalRuntimeMinutes,
+    uint16_t autoStartDelaySeconds)
 {
-    constexpr uint8_t itemCount = 3;
+    constexpr uint8_t itemCount = 4;
 
     if (selectedItem >= itemCount)
     {
@@ -1270,7 +1271,7 @@ void Display::showRuntimeLimitsMenu(
     // OH pump runtime
     //--------------------------------------------------
 
-    display.setCursor(0, 17);
+    display.setCursor(0, 12);
 
     display.print(
         selectedItem == 0
@@ -1285,7 +1286,7 @@ void Display::showRuntimeLimitsMenu(
     // Municipal runtime
     //--------------------------------------------------
 
-    display.setCursor(0, 31);
+    display.setCursor(0, 23);
 
     display.print(
         selectedItem == 1
@@ -1297,13 +1298,28 @@ void Display::showRuntimeLimitsMenu(
     display.println(" min");
 
     //--------------------------------------------------
+    // AUTO wait after power returns
+    //--------------------------------------------------
+
+    display.setCursor(0, 34);
+
+    display.print(
+        selectedItem == 2
+            ? ">"
+            : " ");
+
+    display.print("Power wait: ");
+    display.print(autoStartDelaySeconds);
+    display.println(" sec");
+
+    //--------------------------------------------------
     // Back
     //--------------------------------------------------
 
     display.setCursor(0, 45);
 
     display.print(
-        selectedItem == 2
+        selectedItem == 3
             ? ">"
             : " ");
 
@@ -1324,7 +1340,9 @@ void Display::showRuntimeLimitsMenu(
 
 void Display::showRuntimeLimitEditor(
     const char *title,
-    uint16_t runtimeMinutes)
+    uint16_t value,
+    const char *caption,
+    const char *unit)
 {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
@@ -1341,13 +1359,13 @@ void Display::showRuntimeLimitEditor(
         SSD1306_WHITE);
 
     display.setCursor(0, 17);
-    display.println("Maximum runtime");
+    display.println(caption);
 
     display.setTextSize(2);
     display.setCursor(18, 30);
 
-    display.print(runtimeMinutes);
-    display.print(" min");
+    display.print(value);
+    display.print(unit);
 
     display.setTextSize(1);
     display.setCursor(0, 55);
@@ -1358,15 +1376,16 @@ void Display::showRuntimeLimitEditor(
 
 void Display::showRuntimeLimitSaveConfirmation(
     const char *title,
-    uint16_t runtimeMinutes,
-    bool saveSelected)
+    uint16_t value,
+    bool saveSelected,
+    const char *unit)
 {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
     display.setTextSize(1);
 
     display.setCursor(0, 0);
-    display.println("SAVE RUNTIME?");
+    display.println("SAVE SETTING?");
 
     display.drawLine(
         0,
@@ -1379,9 +1398,9 @@ void Display::showRuntimeLimitSaveConfirmation(
     display.println(title);
 
     display.setCursor(0, 29);
-    display.print("Limit: ");
-    display.print(runtimeMinutes);
-    display.println(" minutes");
+    display.print("Value: ");
+    display.print(value);
+    display.println(unit);
 
     display.setCursor(17, 43);
 
