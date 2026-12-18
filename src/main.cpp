@@ -301,7 +301,7 @@ S("sch",d.sch?"Schedule "+d.sch:"None");
 S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
 S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
 S("ohr",d.ohr+" min");S("mur",d.mur+" min");S("wait",d.wait+" sec");
-A(d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
+A(!d.rdy?"Checking the probes after power-on. Readings are not confirmed yet.":d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
 d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
 d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
 d.muf?"Municipal pump is locked by a sensor fault.":
@@ -339,7 +339,7 @@ static void handleStatusData()
         "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
         "\"main\":%d,\"mun\":%d,\"sch\":%d,"
         "\"ohl\":%d,\"ref\":%d,\"mul\":%d,\"muf\":%d,"
-        "\"ohr\":%u,\"mur\":%u,\"wait\":%u}",
+        "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u}",
         manualModeActive ? 1 : 0,
         static_cast<unsigned>(now.hour()),
         static_cast<unsigned>(now.minute()),
@@ -357,6 +357,7 @@ static void handleStatusData()
         controller.isUGRefillRequired() ? 1 : 0,
         municipalController.isRuntimeLocked() ? 1 : 0,
         municipalController.isFaultLocked() ? 1 : 0,
+        sensors.isReady() ? 1 : 0,
         static_cast<unsigned>(
             settingsManager.getOHRuntimeMinutes()),
         static_cast<unsigned>(
@@ -2482,12 +2483,14 @@ if (manualModeActive)
     // AUTO mode
     //--------------------------------------------------
 
-    // Hold the pumps off briefly after power returns.
-    // Once elapsed, this stays elapsed until the next restart.
+    // Hold the pumps off after power returns until every probe
+    // has been steady for SENSOR_DEBOUNCE_MS and the optional
+    // wait has passed. Runs once per restart.
     static bool powerOnDelayDone = false;
 
     if (
         !powerOnDelayDone &&
+        sensors.isReady() &&
         millis() >=
             settingsManager.getAutoStartDelaySeconds() *
                 1000UL)
@@ -2495,7 +2498,7 @@ if (manualModeActive)
         powerOnDelayDone = true;
 
         Serial.println(
-            "Power-on delay complete - AUTO control active.");
+            "Power-on checks complete - AUTO control active.");
     }
 
     if (powerOnDelayDone)

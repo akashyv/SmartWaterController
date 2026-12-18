@@ -98,6 +98,8 @@ void Sensors::updateProbe(Probe &probe)
     // Has the reading been stable long enough?
     if ((millis() - probe.lastChangeTime) >= SENSOR_DEBOUNCE_MS)
     {
+        probe.confirmed = true;
+
         if (probe.stableState != probe.rawState)
         {
             probe.stableState = probe.rawState;
@@ -142,6 +144,24 @@ bool Sensors::begin()
 
 void Sensors::update()
 {
+    // The power-on check needs continuous readings. If the
+    // probes were not read for a while, such as during
+    // start-up, begin the check again.
+    const unsigned long now = millis();
+
+    const bool readingGap =
+        now - lastUpdateTime > 500;
+
+    lastUpdateTime = now;
+
+    if (!isReady() && readingGap)
+    {
+        ohTop.lastChangeTime = now;
+        ohMiddle.lastChangeTime = now;
+        ugTop.lastChangeTime = now;
+        ugMiddle.lastChangeTime = now;
+    }
+
     // Update and debounce all probes.
     updateProbe(ohTop);
     updateProbe(ohMiddle);
@@ -250,6 +270,15 @@ void Sensors::update()
             Serial.println();
         }
     }
+}
+
+bool Sensors::isReady() const
+{
+    return
+        ohTop.confirmed &&
+        ohMiddle.confirmed &&
+        ugTop.confirmed &&
+        ugMiddle.confirmed;
 }
 
 TankState Sensors::getOHState()

@@ -12,6 +12,10 @@ public:
 
     void update();
 
+    // False after power-on until every probe has held a
+    // steady reading for SENSOR_DEBOUNCE_MS.
+    bool isReady() const;
+
     TankState getOHState();
     TankState getUGState();
 
@@ -39,6 +43,9 @@ private:
         bool stableState;
 
         unsigned long lastChangeTime;
+
+        // Set once the first steady reading is confirmed
+        bool confirmed = false;
     };
 
     Probe ohTop;
@@ -54,6 +61,8 @@ private:
     TankState lastReportedUGState;
 
     bool reportingInitialized = false;
+
+    unsigned long lastUpdateTime = 0;
 
     void updateProbe(Probe &probe);
 };

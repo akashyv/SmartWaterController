@@ -183,7 +183,12 @@ void Display::showHome(
 
     display.setCursor(0, 44);
 
-    if (controller.isOHTimeoutLocked())
+    if (!sensors.isReady())
+    {
+        display.println("CHECKING PROBES");
+        display.println("PLEASE WAIT");
+    }
+    else if (controller.isOHTimeoutLocked())
     {
         display.println("FAULT: OH TIMEOUT");
         display.println("DIAGNOSTICS > LOCKS");
