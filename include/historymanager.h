@@ -56,6 +56,11 @@ public:
         PumpId pump,
         uint8_t index) const;
 
+    // Erases one motor's log, including the saved copy. A run
+    // in progress is added again on the next update.
+    bool clear(
+        PumpId pump);
+
 private:
     struct Watch
     {

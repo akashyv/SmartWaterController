@@ -547,6 +547,7 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 .back{display:inline-flex;align-items:center;min-height:44px}
 .sum{display:flex;gap:10px;margin-top:14px}.sum a{flex:1;background:#1b272d;border:2px solid #1b272d;border-radius:10px;padding:12px;font-size:14px;line-height:21px;color:#c4cfd4;text-decoration:none}.sum a.sel{border-color:#7cc8f5;color:#fff}
 .sum b{display:block;font-size:24px;line-height:32px;color:#7cc8f5}
+.ok{background:#12402b;color:#c5f2da}.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b;margin-top:14px}
 .run{border-bottom:1px solid #2a373d;padding:11px 0;line-height:1.45}.run div{display:flex;justify-content:space-between;font-weight:600}
 .run span{color:#c4cfd4;font-size:14px}.run .bad{color:#ffb089}.run .on{color:#6fdba4}</style></head><body>
 <a class="back" href="/">Back to status</a><h1>Motor history</h1>)HTML";
@@ -638,9 +639,21 @@ static void handleHistoryPage()
         rtcManager.now().unixtime() / 86400UL;
 
     String page;
-    page.reserve(2800 + count * 170);
+    page.reserve(3500 + count * 170);
 
     page += FPSTR(HISTORY_HEAD);
+
+    const String result = diagnosticServer.arg("r");
+
+    if (result == "cleared")
+    {
+        page += F("<div class='alert ok' role='status'>Log cleared.</div>");
+    }
+    else if (result == "error")
+    {
+        page += F("<div class='alert' role='status'>Could not clear the log.</div>");
+    }
+
     page += F("<div class='sum'>");
 
     // Tap a motor to see its own log.
@@ -749,7 +762,20 @@ static void handleHistoryPage()
         page += F("</span></div>");
     }
 
-    page += F("<p class='muted'>Keeps the latest 40 runs of each motor.</p></body></html>");
+    page += F("<p class='muted'>Keeps the latest 40 runs of each motor.</p>");
+
+    if (count > 0)
+    {
+        page += F("<form method='POST' action='/clear-log' onsubmit=\"return confirm('Clear the ");
+        page += NAMES[selected];
+        page += F(" log? This cannot be undone.')\"><input type='hidden' name='m' value='");
+        page += String(static_cast<unsigned>(selected));
+        page += F("'><button class='btn alt'>Clear ");
+        page += NAMES[selected];
+        page += F(" log</button></form>");
+    }
+
+    page += F("</body></html>");
 
     diagnosticServer.sendHeader(
         "Cache-Control",
@@ -759,6 +785,30 @@ static void handleHistoryPage()
         200,
         "text/html",
         page);
+}
+
+static void handleClearLog()
+{
+    const String motor = diagnosticServer.arg("m");
+
+    // Only an exact motor number may clear a log.
+    const bool cleared =
+        (motor == "0" || motor == "1") &&
+        historyManager.clear(
+            motor == "1"
+                ? PumpId::MUNICIPAL
+                : PumpId::MOTOR);
+
+    diagnosticServer.sendHeader(
+        "Location",
+        String("/history?m=") +
+            (motor == "1" ? "1" : "0") +
+            (cleared ? "&r=cleared" : "&r=error"));
+
+    diagnosticServer.send(
+        303,
+        "text/plain",
+        "");
 }
 
 static void redirectToSettings(
@@ -1013,6 +1063,11 @@ static void startWifiDiagnostics()
         "/history",
         HTTP_GET,
         handleHistoryPage);
+
+    diagnosticServer.on(
+        "/clear-log",
+        HTTP_POST,
+        handleClearLog);
 
     diagnosticServer.on(
         "/settings",

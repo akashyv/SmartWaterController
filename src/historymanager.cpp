@@ -313,6 +313,41 @@ void HistoryManager::storeRun(
     save(pump);
 }
 
+bool HistoryManager::clear(
+    PumpId pump)
+{
+    const uint8_t id =
+        static_cast<uint8_t>(pump);
+
+    Preferences preferences;
+
+    if (!preferences.begin(
+            HISTORY_NAMESPACE,
+            false))
+    {
+        return false;
+    }
+
+    // Nothing saved yet also counts as cleared.
+    const bool cleared =
+        preferences.getBytesLength(
+            KEY_RECORDS[id]) == 0 ||
+        preferences.remove(
+            KEY_RECORDS[id]);
+
+    preferences.end();
+
+    if (!cleared)
+    {
+        return false;
+    }
+
+    logs[id].count = 0;
+    logs[id].watch.stored = false;
+
+    return true;
+}
+
 uint8_t HistoryManager::getCount(
     PumpId pump) const
 {
