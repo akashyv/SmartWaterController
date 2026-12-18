@@ -30,6 +30,10 @@ namespace
     constexpr char KEY_MUNICIPAL_RUNTIME[] =
         "munRunMin";
 
+    // OH runtime lock storage key
+    constexpr char KEY_OH_LOCK[] =
+        "ohLock";
+
     constexpr uint8_t SETTINGS_VERSION = 1;
 
     constexpr uint16_t DEFAULT_OH_RUNTIME_MINUTES =
@@ -421,6 +425,63 @@ bool SettingsManager::saveRuntimeLimits()
     }
 
     return success;
+}
+
+//==================================================
+// OH runtime lock
+//==================================================
+
+bool SettingsManager::loadOHTimeoutLock() const
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            true))
+    {
+        return false;
+    }
+
+    const bool locked =
+        preferences.getBool(
+            KEY_OH_LOCK,
+            false);
+
+    preferences.end();
+
+    return locked;
+}
+
+bool SettingsManager::saveOHTimeoutLock(
+    bool locked)
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            false))
+    {
+        Serial.println(
+            "ERROR: Could not open Preferences "
+            "for OH lock.");
+
+        return false;
+    }
+
+    const size_t saved =
+        preferences.putBool(
+            KEY_OH_LOCK,
+            locked);
+
+    preferences.end();
+
+    if (saved == 0)
+    {
+        Serial.println(
+            "ERROR: OH lock save failed.");
+    }
+
+    return saved > 0;
 }
 
 //==================================================

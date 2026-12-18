@@ -43,6 +43,12 @@ public:
 
     bool saveRuntimeLimits();
 
+    // OH runtime lock: kept across power cuts and resets
+    bool loadOHTimeoutLock() const;
+
+    bool saveOHTimeoutLock(
+        bool locked);
+
 private:
     MunicipalSchedule schedules[
         MAX_SAVED_MUNICIPAL_SCHEDULES];

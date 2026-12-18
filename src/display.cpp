@@ -186,7 +186,7 @@ void Display::showHome(
     if (controller.isOHTimeoutLocked())
     {
         display.println("FAULT: OH TIMEOUT");
-        display.println("RESET REQUIRED");
+        display.println("DIAGNOSTICS > LOCKS");
     }
     else if (
         municipalController.isFaultLocked())
@@ -921,7 +921,7 @@ void Display::showLockDiagnostics(
     display.print("OH Timeout: ");
     display.println(
         controller.isOHTimeoutLocked()
-            ? "YES"
+            ? "YES PRESS"
             : "NO");
 
     display.setCursor(0, 33);
@@ -944,6 +944,47 @@ void Display::showLockDiagnostics(
         municipalController.isRuntimeLocked()
             ? "YES"
             : "NO");
+
+    display.display();
+}
+
+void Display::showLockClearConfirmation(
+    bool clearSelected)
+{
+    display.clearDisplay();
+
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+
+    display.setCursor(0, 0);
+    display.println("CLEAR OH LOCK?");
+
+    display.drawLine(
+        0,
+        9,
+        OLED_WIDTH - 1,
+        9,
+        SSD1306_WHITE);
+
+    display.setCursor(0, 16);
+    display.println("Check pump, pipe and");
+
+    display.setCursor(0, 27);
+    display.println("OH probes first.");
+
+    display.setCursor(17, 43);
+
+    if (clearSelected)
+    {
+        display.print("> YES    NO");
+    }
+    else
+    {
+        display.print("  YES  > NO");
+    }
+
+    display.setCursor(0, 55);
+    display.print("Rotate + Press");
 
     display.display();
 }

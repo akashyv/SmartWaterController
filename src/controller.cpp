@@ -29,7 +29,16 @@ bool Controller::begin()
     stopConditionSince = 0;
 
     ohPumpStartTime = 0;
-    ohTimeoutLocked = false;
+
+    // The runtime lock survives power cuts and resets.
+    ohTimeoutLocked =
+        settingsManager.loadOHTimeoutLock();
+
+    if (ohTimeoutLocked)
+    {
+        Serial.println(
+            "OH RUNTIME LOCK restored - OH pump blocked in AUTO");
+    }
 
     // Recovery-only behaviour:
     // At normal startup, UG NORMAL or FULL is acceptable.
@@ -380,6 +389,9 @@ Serial.println(" minutes");
     Serial.println("Backup pump relay : OFF");
     Serial.println("Controller status : LOCKED");
 
+    // Relays are already OFF before the lock is stored.
+    settingsManager.saveOHTimeoutLock(true);
+
     Serial.println();
     Serial.println("The OH tank did not reach the");
     Serial.println("TOP sensor within the allowed time.");
@@ -408,9 +420,27 @@ Serial.println(" minutes");
     Serial.println("Switch off pump power.");
     Serial.println("Inspect the pump, pipes and sensors.");
     Serial.println("Correct the problem before restarting.");
-    Serial.println("Reset the ESP32 to clear this lock.");
+    Serial.println("A reset or power cut does NOT clear this lock.");
+    Serial.println("Clear it from: Diagnostics > System Locks.");
     Serial.println("================================");
     Serial.println();
+}
+
+bool Controller::clearOHTimeoutLock()
+{
+    // Keep the lock if the saved copy cannot be cleared,
+    // otherwise it would return after the next restart.
+    if (!settingsManager.saveOHTimeoutLock(false))
+    {
+        return false;
+    }
+
+    ohTimeoutLocked = false;
+
+    Serial.println(
+        "OH runtime lock cleared by user.");
+
+    return true;
 }
 
 bool Controller::isFillingOH() const

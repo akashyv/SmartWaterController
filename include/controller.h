@@ -16,6 +16,9 @@ public:
     bool isOHTimeoutLocked() const;
     bool isUGRefillRequired() const;
 
+    // Clears the OH runtime lock, including the saved copy.
+    bool clearOHTimeoutLock();
+
 private:
     bool fillingOH = false;
 

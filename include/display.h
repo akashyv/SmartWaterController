@@ -58,6 +58,9 @@ public:
     void showLockDiagnostics(
         bool manualMode);
 
+    void showLockClearConfirmation(
+        bool clearSelected);
+
     void showRTCDiagnostics(
         const DateTime &now);
 

@@ -48,6 +48,7 @@ enum class UIScreen : uint8_t
     DIAGNOSTICS_TANKS,
     DIAGNOSTICS_RELAYS,
     DIAGNOSTICS_LOCKS,
+    DIAGNOSTICS_LOCK_CLEAR,
     DIAGNOSTICS_RTC
 };
 
@@ -88,6 +89,8 @@ static uint8_t selectedDiagnosticsItem = 0;
 
 static constexpr uint8_t
     DIAGNOSTICS_ITEM_COUNT = 5;
+
+static bool clearLockSelected = false;
 
 static uint8_t selectedSettingsItem = 0;
 
@@ -248,159 +251,220 @@ static const char *tankStateText(
     }
 }
 
+// Sent once when the page opens. The page then asks only
+// for /data every 2 seconds, which is a few hundred bytes.
+static const char STATUS_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Water Controller</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.top{display:flex;justify-content:space-between;align-items:baseline}
+.tanks{display:flex;gap:10px;margin-top:18px}.tank{flex:1;background:#1b272d;border-radius:10px;padding:14px;font-size:14px;line-height:21px;color:#c4cfd4}
+.tank b{display:block;font-size:30px;line-height:38px;color:#7cc8f5}.tank b.bad{color:#ffb089}
+.row{display:flex;justify-content:space-between;align-items:center;min-height:34px;border-bottom:1px solid #2a373d;font-size:15px}
+.row span{color:#c4cfd4}.row b.on{color:#6fdba4}.row b.off{color:#a3b1b8}.row b.bad{color:#ffb089}
+.old{opacity:.45}[hidden]{display:none}</style></head><body>
+<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
+<div class="alert" id="alert" role="status" hidden></div>
+<div id="live" class="old">
+<div class="tanks"><div class="tank">Overhead<b id="oh">-</b>Top: <span id="oht">-</span><br>Middle: <span id="ohm">-</span></div>
+<div class="tank">Underground<b id="ug">-</b>Top: <span id="ugt">-</span><br>Middle: <span id="ugm">-</span></div></div>
+<h2>Pumps</h2>
+<div class="row"><span>Motor (relay 2)</span><b id="main">-</b></div>
+<div class="row"><span>Municipal (relay 1)</span><b id="mun">-</b></div>
+<div class="row"><span>Active schedule</span><b id="sch">-</b></div>
+<h2>Locks and faults</h2>
+<div class="row"><span>Motor run-time lock</span><b id="ohl">-</b></div>
+<div class="row"><span>Waiting for underground refill</span><b id="ref">-</b></div>
+<div class="row"><span>Municipal run-time lock</span><b id="mul">-</b></div>
+<div class="row"><span>Municipal fault</span><b id="muf">-</b></div>
+<h2>Limits</h2>
+<div class="row"><span>Motor</span><b id="ohr">-</b></div>
+<div class="row"><span>Municipal</span><b id="mur">-</b></div></div>
+<a class="btn" href="/settings">Settings</a>
+<script>
+var T=["Empty","Normal","Full","Fault"];
+function E(i){return document.getElementById(i)}
+function S(i,t,c){E(i).textContent=t;E(i).className=c||""}
+function A(t){E("alert").textContent=t;E("alert").hidden=!t}
+function show(d){
+S("mode",d.man?"Manual mode":"Auto mode");S("time",d.time);
+S("oh",T[d.oh],d.oh==3?"bad":"");S("ug",T[d.ug],d.ug==3?"bad":"");
+S("oht",d.oht?"wet":"dry");S("ohm",d.ohm?"wet":"dry");S("ugt",d.ugt?"wet":"dry");S("ugm",d.ugm?"wet":"dry");
+S("main",d.main?"On":"Off",d.main?"on":"off");S("mun",d.mun?"On":"Off",d.mun?"on":"off");
+S("sch",d.sch?"Schedule "+d.sch:"None");
+S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
+S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
+S("ohr",d.ohr+" min");S("mur",d.mur+" min");
+A(d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
+d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
+d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
+d.muf?"Municipal pump is locked by a sensor fault.":
+d.mul?"Municipal pump reached its time limit and is locked for this schedule.":"");
+E("live").className=""}
+function go(){
+var x=new XMLHttpRequest();x.open("GET","/data");x.timeout=4000;
+x.onload=function(){try{show(JSON.parse(x.responseText))}catch(e){lost()}};
+x.onerror=x.ontimeout=lost;x.onloadend=function(){setTimeout(go,2000)};x.send()}
+function lost(){E("live").className="old";A("No connection to the controller. These readings may be old.")}
+go();
+</script></body></html>)HTML";
+
 static void handleDiagnosticPage()
+{
+    diagnosticServer.send_P(
+        200,
+        "text/html",
+        STATUS_PAGE);
+}
+
+static void handleStatusData()
 {
     const DateTime now = rtcManager.now();
 
-    char timeText[16];
+    char json[320];
+
+    // Tank values: 0 EMPTY, 1 NORMAL, 2 FULL, 3 FAULT.
+    // Schedule: 0 means none is active.
     snprintf(
-        timeText,
-        sizeof(timeText),
-        "%02u:%02u:%02u",
-        now.hour(),
-        now.minute(),
-        now.second());
+        json,
+        sizeof(json),
+        "{\"man\":%d,\"time\":\"%02u:%02u:%02u\","
+        "\"oh\":%d,\"oht\":%d,\"ohm\":%d,"
+        "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
+        "\"main\":%d,\"mun\":%d,\"sch\":%d,"
+        "\"ohl\":%d,\"ref\":%d,\"mul\":%d,\"muf\":%d,"
+        "\"ohr\":%u,\"mur\":%u}",
+        manualModeActive ? 1 : 0,
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.second()),
+        static_cast<int>(sensors.getOHState()),
+        sensors.isOHTopWet() ? 1 : 0,
+        sensors.isOHMiddleWet() ? 1 : 0,
+        static_cast<int>(sensors.getUGState()),
+        sensors.isUGTopWet() ? 1 : 0,
+        sensors.isUGMiddleWet() ? 1 : 0,
+        relayManager.isMainPumpOn() ? 1 : 0,
+        relayManager.isMunicipalOn() ? 1 : 0,
+        municipalController.getActiveScheduleIndex() + 1,
+        controller.isOHTimeoutLocked() ? 1 : 0,
+        controller.isUGRefillRequired() ? 1 : 0,
+        municipalController.isRuntimeLocked() ? 1 : 0,
+        municipalController.isFaultLocked() ? 1 : 0,
+        static_cast<unsigned>(
+            settingsManager.getOHRuntimeMinutes()),
+        static_cast<unsigned>(
+            settingsManager.getMunicipalRuntimeMinutes()));
 
-    const TankState ohState =
-        sensors.getOHState();
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "no-store");
 
-    const TankState ugState =
-        sensors.getUGState();
+    diagnosticServer.send(
+        200,
+        "application/json",
+        json);
+}
 
-    const bool sensorFault =
-        ohState == TankState::FAULT ||
-        ugState == TankState::FAULT;
+//==================================================
+// Web settings: runtime limits and OH lock
+//==================================================
 
-    const bool ohRuntimeLock =
-        controller.isOHTimeoutLocked();
+static const char SETTINGS_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Controller Settings</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.back{display:inline-flex;align-items:center;min-height:44px}
+.f{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.f label{font-size:17px}.n{display:flex;gap:8px}
+.n button,.n input{width:52px;height:52px;border:2px solid #60727b;border-radius:10px;background:#1b272d;color:#fff;font:24px system-ui,-apple-system,Roboto,Arial,sans-serif;text-align:center;padding:0}
+.n input{width:72px;font-size:21px;font-weight:700;-moz-appearance:textfield}.n input::-webkit-inner-spin-button{-webkit-appearance:none}
+.ok{background:#12402b;color:#c5f2da}.danger{background:#ffb089;margin-top:14px}</style>
+<script>function step(i,d){var e=document.getElementById(i),v=(parseInt(e.value,10)||0)+d;e.value=Math.max(5,Math.min(180,v))}</script>
+</head><body><a class="back" href="/">Back to status</a><h1>Settings</h1>)HTML";
 
-    const bool ugRefillRequired =
-        controller.isUGRefillRequired();
+static void addRuntimeField(
+    String &page,
+    const char *id,
+    const char *label,
+    uint16_t minutes)
+{
+    page += F("<div class='f'><label for='");
+    page += id;
+    page += F("'>");
+    page += label;
+    page += F("</label><div class='n'><button type='button' aria-label='Less' onclick=\"step('");
+    page += id;
+    page += F("',-5)\">&minus;</button><input type='number' inputmode='numeric' min='5' max='180' required id='");
+    page += id;
+    page += F("' name='");
+    page += id;
+    page += F("' value='");
+    page += String(minutes);
+    page += F("'><button type='button' aria-label='More' onclick=\"step('");
+    page += id;
+    page += F("',5)\">+</button></div></div>");
+}
 
-    const bool municipalRuntimeLock =
-        municipalController.isRuntimeLocked();
-
-    const bool municipalFaultLock =
-        municipalController.isFaultLocked();
-
-    const int8_t activeSchedule =
-        municipalController.getActiveScheduleIndex();
-
-    const bool anyLockOrFault =
-        sensorFault ||
-        ohRuntimeLock ||
-        municipalRuntimeLock ||
-        municipalFaultLock;
-
-    String systemStatus;
-
-    if (sensorFault)
-    {
-        systemStatus = "SENSOR FAULT";
-    }
-    else if (ohRuntimeLock)
-    {
-        systemStatus = "OH RUNTIME LOCK";
-    }
-    else if (municipalFaultLock)
-    {
-        systemStatus = "MUNICIPAL FAULT LOCK";
-    }
-    else if (municipalRuntimeLock)
-    {
-        systemStatus = "MUNICIPAL RUNTIME LOCK";
-    }
-    else
-    {
-        systemStatus = "SYSTEM OK";
-    }
+static void handleSettingsPage()
+{
+    const String result = diagnosticServer.arg("r");
 
     String page;
-    page.reserve(2600);
+    page.reserve(4800);
 
-    page += F("<!DOCTYPE html><html><head>");
-    page += F("<meta name='viewport' content='width=device-width,initial-scale=1'>");
-    page += F("<meta http-equiv='refresh' content='2'>");
-    page += F("<title>Smart Water Controller</title>");
-    page += F("<style>body{font-family:Arial,sans-serif;max-width:520px;margin:30px auto;padding:0 18px;background:#f4f6f8;color:#222}.card{background:white;padding:18px;border-radius:12px;margin-bottom:14px;box-shadow:0 2px 8px #0001}h2{margin-top:0}.row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #eee}.row:last-child{border-bottom:0}.ok{font-weight:bold}.fault{font-weight:bold}</style>");
-    page += F("</head><body>");
+    page += FPSTR(SETTINGS_HEAD);
 
-    page += F("<div class='card'><h2>Smart Water Controller</h2>");
-    page += F("<div class='row'><span>Mode</span><b>");
-    page += manualModeActive ? "MANUAL" : "AUTO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>RTC</span><b>");
-    page += timeText;
-    page += F("</b></div></div>");
-
-    page += F("<div class='card'><h3>Tanks</h3>");
-    page += F("<div class='row'><span>OH Tank</span><b>");
-    page += tankStateText(ohState);
-    page += F("</b></div>");
-    page += F("<div class='row'><span>UG Tank</span><b>");
-    page += tankStateText(ugState);
-    page += F("</b></div></div>");
-
-    page += F("<div class='card'><h3>Sensors</h3>");
-    page += F("<div class='row'><span>OH Middle</span><b>");
-    page += sensors.isOHMiddleWet() ? "WET" : "DRY";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>OH Top</span><b>");
-    page += sensors.isOHTopWet() ? "WET" : "DRY";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>UG Middle</span><b>");
-    page += sensors.isUGMiddleWet() ? "WET" : "DRY";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>UG Top</span><b>");
-    page += sensors.isUGTopWet() ? "WET" : "DRY";
-    page += F("</b></div></div>");
-
-    page += F("<div class='card'><h3>Relays</h3>");
-    page += F("<div class='row'><span>Municipal</span><b>");
-    page += relayManager.isMunicipalOn() ? "ON" : "OFF";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Main OH</span><b>");
-    page += relayManager.isMainPumpOn() ? "ON" : "OFF";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Backup</span><b>");
-    page += relayManager.isBackupPumpOn() ? "ON" : "OFF";
-    page += F("</b></div></div>");
-
-    page += F("<div class='card'><h3>Controller Status</h3>");
-    page += F("<div class='row'><span>OH Filling</span><b>");
-    page += controller.isFillingOH() ? "YES" : "NO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>OH Runtime Lock</span><b>");
-    page += ohRuntimeLock ? "YES" : "NO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>UG Refill Required</span><b>");
-    page += ugRefillRequired ? "YES" : "NO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Municipal Running</span><b>");
-    page += municipalController.isRunning() ? "YES" : "NO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Active Schedule</span><b>");
-    if (activeSchedule >= 0)
+    if (result == "saved")
     {
-        page += String(activeSchedule + 1);
+        page += F("<div class='alert ok' role='status'>Time limits saved.</div>");
+    }
+    else if (result == "cleared")
+    {
+        page += F("<div class='alert ok' role='status'>Motor lock cleared.</div>");
+    }
+    else if (result == "range")
+    {
+        page += F("<div class='alert' role='status'>Not saved. Enter whole minutes from 5 to 180.</div>");
+    }
+    else if (result == "error")
+    {
+        page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
+    }
+
+    page += F("<h2>Longest run time, in minutes</h2><p class='muted'>A pump that runs longer than this is switched off in Auto. Choose 5 to 180.</p><form method='POST' action='/limits'>");
+
+    addRuntimeField(
+        page,
+        "oh",
+        "Motor",
+        settingsManager.getOHRuntimeMinutes());
+
+    addRuntimeField(
+        page,
+        "mun",
+        "Municipal",
+        settingsManager.getMunicipalRuntimeMinutes());
+
+    page += F("<button class='btn'>Save limits</button></form>");
+
+    if (controller.isOHTimeoutLocked())
+    {
+        page += F("<h2>Motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the motor can start within seconds of clearing this.</p>");
+        page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The motor may start.')\">");
+        page += F("<button class='btn danger'>Clear lock</button></form>");
     }
     else
     {
-        page += "NONE";
+        page += F("<h2>Motor lock</h2><p class='muted'>Not locked.</p>");
     }
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Municipal Runtime Lock</span><b>");
-    page += municipalRuntimeLock ? "YES" : "NO";
-    page += F("</b></div>");
-    page += F("<div class='row'><span>Municipal Fault Lock</span><b>");
-    page += municipalFaultLock ? "YES" : "NO";
-    page += F("</b></div></div>");
-
-    page += F("<div class='card'><div class='row'><span>System</span><b class='");
-    page += anyLockOrFault ? "fault" : "ok";
-    page += F("'>");
-    page += systemStatus;
-    page += F("</b></div></div>");
 
     page += F("</body></html>");
 
@@ -408,6 +472,110 @@ static void handleDiagnosticPage()
         200,
         "text/html",
         page);
+}
+
+static void redirectToSettings(
+    const char *result)
+{
+    diagnosticServer.sendHeader(
+        "Location",
+        String("/settings?r=") + result);
+
+    diagnosticServer.send(
+        303,
+        "text/plain",
+        "");
+}
+
+// Accepts only plain digits within the allowed range.
+static bool parseRuntimeMinutes(
+    const String &text,
+    uint16_t &minutes)
+{
+    if (text.length() < 1 || text.length() > 3)
+    {
+        return false;
+    }
+
+    uint16_t value = 0;
+
+    for (uint8_t i = 0; i < text.length(); i++)
+    {
+        if (text[i] < '0' || text[i] > '9')
+        {
+            return false;
+        }
+
+        value = value * 10 + (text[i] - '0');
+    }
+
+    if (
+        value < MIN_RUNTIME_MINUTES ||
+        value > MAX_RUNTIME_MINUTES)
+    {
+        return false;
+    }
+
+    minutes = value;
+
+    return true;
+}
+
+static void handleSaveLimits()
+{
+    uint16_t ohMinutes = 0;
+    uint16_t municipalMinutes = 0;
+
+    if (
+        !parseRuntimeMinutes(
+            diagnosticServer.arg("oh"),
+            ohMinutes) ||
+        !parseRuntimeMinutes(
+            diagnosticServer.arg("mun"),
+            municipalMinutes))
+    {
+        redirectToSettings("range");
+        return;
+    }
+
+    const uint16_t previousOH =
+        settingsManager.getOHRuntimeMinutes();
+
+    const uint16_t previousMunicipal =
+        settingsManager.getMunicipalRuntimeMinutes();
+
+    settingsManager.setOHRuntimeMinutes(ohMinutes);
+    settingsManager.setMunicipalRuntimeMinutes(
+        municipalMinutes);
+
+    if (!settingsManager.saveRuntimeLimits())
+    {
+        settingsManager.setOHRuntimeMinutes(previousOH);
+        settingsManager.setMunicipalRuntimeMinutes(
+            previousMunicipal);
+
+        redirectToSettings("error");
+        return;
+    }
+
+    displayRefreshRequired = true;
+
+    redirectToSettings("saved");
+}
+
+static void handleClearLock()
+{
+    if (
+        controller.isOHTimeoutLocked() &&
+        !controller.clearOHTimeoutLock())
+    {
+        redirectToSettings("error");
+        return;
+    }
+
+    displayRefreshRequired = true;
+
+    redirectToSettings("cleared");
 }
 
 static void startWifiDiagnostics()
@@ -428,6 +596,28 @@ static void startWifiDiagnostics()
     diagnosticServer.on(
         "/",
         handleDiagnosticPage);
+
+    diagnosticServer.on(
+        "/data",
+        HTTP_GET,
+        handleStatusData);
+
+    diagnosticServer.on(
+        "/settings",
+        HTTP_GET,
+        handleSettingsPage);
+
+    // Changes are accepted only as POST, so opening or
+    // reloading a link can never clear the lock.
+    diagnosticServer.on(
+        "/limits",
+        HTTP_POST,
+        handleSaveLimits);
+
+    diagnosticServer.on(
+        "/clear-lock",
+        HTTP_POST,
+        handleClearLock);
 
     diagnosticServer.begin();
 
@@ -1561,6 +1751,62 @@ static void handleEncoder()
     }
 
     //--------------------------------------------------
+    // Clear OH runtime lock confirmation
+    //--------------------------------------------------
+
+    if (
+        currentScreen ==
+        UIScreen::DIAGNOSTICS_LOCK_CLEAR)
+    {
+        if (direction != 0)
+        {
+            clearLockSelected =
+                !clearLockSelected;
+
+            displayRefreshRequired = true;
+        }
+
+        if (buttonPressed)
+        {
+            if (clearLockSelected)
+            {
+                controller.clearOHTimeoutLock();
+
+                // Show the result on the locks page.
+                currentScreen =
+                    UIScreen::DIAGNOSTICS_LOCKS;
+            }
+            else
+            {
+                currentScreen =
+                    UIScreen::DIAGNOSTICS_MENU;
+            }
+
+            displayRefreshRequired = true;
+        }
+
+        return;
+    }
+
+    // While the OH runtime lock is active, pressing the
+    // knob on the locks page offers to clear it.
+    if (
+        currentScreen ==
+            UIScreen::DIAGNOSTICS_LOCKS &&
+        buttonPressed &&
+        controller.isOHTimeoutLocked())
+    {
+        clearLockSelected = false;
+
+        currentScreen =
+            UIScreen::DIAGNOSTICS_LOCK_CLEAR;
+
+        displayRefreshRequired = true;
+
+        return;
+    }
+
+    //--------------------------------------------------
     // Diagnostics detail pages
     //--------------------------------------------------
 
@@ -2020,6 +2266,13 @@ case UIScreen::DIAGNOSTICS_LOCKS:
         manualModeActive);
     break;
 
+case UIScreen::DIAGNOSTICS_LOCK_CLEAR:
+
+    oled.showLockClearConfirmation(
+        clearLockSelected);
+
+    break;
+
 case UIScreen::DIAGNOSTICS_RTC:
     oled.showRTCDiagnostics(
         rtcManager.now());
@@ -2133,9 +2386,30 @@ if (manualModeActive)
     // AUTO mode
     //--------------------------------------------------
 
-    controller.update();
+    // Hold the pumps off briefly after power returns.
+    // Once elapsed, this stays elapsed until the next restart.
+    static bool powerOnDelayDone = false;
 
-    municipalController.update();
+    if (
+        !powerOnDelayDone &&
+        millis() >= AUTO_POWER_ON_DELAY_MS)
+    {
+        powerOnDelayDone = true;
+
+        Serial.println(
+            "Power-on delay complete - AUTO control active.");
+    }
+
+    if (powerOnDelayDone)
+    {
+        controller.update();
+
+        municipalController.update();
+    }
+    else
+    {
+        relayManager.allOff();
+    }
 
     handleEncoder();
 

@@ -90,6 +90,11 @@ constexpr uint16_t SENSOR_DEBOUNCE_MS = 3000;
 constexpr uint32_t START_CONFIRM_MS = 1500;
 constexpr uint32_t STOP_CONFIRM_MS  = 1500;
 
+// After power returns, AUTO waits this long before it may
+// start any pump, so a flickering supply does not keep
+// restarting the motor. MANUAL is not affected.
+constexpr uint32_t AUTO_POWER_ON_DELAY_MS = 12000;
+
 // Bench-test OH pump maximum runtime
 constexpr uint32_t MAX_OH_PUMP_RUN_MS =
  90UL * 60UL * 1000UL;
