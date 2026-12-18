@@ -275,19 +275,19 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 <div class="tanks"><div class="tank">Overhead<b id="oh">-</b>Top: <span id="oht">-</span><br>Middle: <span id="ohm">-</span></div>
 <div class="tank">Underground<b id="ug">-</b>Top: <span id="ugt">-</span><br>Middle: <span id="ugm">-</span></div></div>
 <h2>Pumps</h2>
-<div class="row"><span>Motor (relay 2)</span><b id="main">-</b></div>
-<div class="row"><span>Municipal (relay 1)</span><b id="mun">-</b></div>
+<div class="row"><span>UG tank motor (relay 2)</span><b id="main">-</b></div>
+<div class="row"><span>Municipal motor (relay 1)</span><b id="mun">-</b></div>
 <div class="row"><span>Active schedule</span><b id="sch">-</b></div>
 <h2>Locks and faults</h2>
-<div class="row"><span>Motor run-time lock</span><b id="ohl">-</b></div>
+<div class="row"><span>UG tank motor time lock</span><b id="ohl">-</b></div>
 <div class="row"><span>Waiting for underground refill</span><b id="ref">-</b></div>
-<div class="row"><span>Municipal run-time lock</span><b id="mul">-</b></div>
-<div class="row"><span>Municipal fault</span><b id="muf">-</b></div>
+<div class="row"><span>Municipal motor time lock</span><b id="mul">-</b></div>
+<div class="row"><span>Municipal motor fault</span><b id="muf">-</b></div>
 <h2>Limits</h2>
-<div class="row"><span>Motor</span><b id="ohr">-</b></div>
-<div class="row"><span>Municipal</span><b id="mur">-</b></div>
+<div class="row"><span>UG tank motor</span><b id="ohr">-</b></div>
+<div class="row"><span>Municipal motor</span><b id="mur">-</b></div>
 <div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
-<a class="btn alt" href="/history">Pump history</a>
+<a class="btn alt" href="/history">Motor history</a>
 <a class="btn" style="margin-top:14px" href="/settings">Settings</a>
 <script>
 var T=["Empty","Normal","Full","Fault"];
@@ -303,11 +303,11 @@ S("sch",d.sch?"Schedule "+d.sch:"None");
 S("ohl",d.ohl?"Locked":"Clear",d.ohl?"bad":"");S("ref",d.ref?"Yes":"No");
 S("mul",d.mul?"Locked":"Clear",d.mul?"bad":"");S("muf",d.muf?"Locked":"None",d.muf?"bad":"");
 S("ohr",d.ohr+" min");S("mur",d.mur+" min");S("wait",d.wait+" sec");
-A(!d.rdy?"Checking the probes after power-on. Readings are not confirmed yet.":d.ohl?"Motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
+A(!d.rdy?"Checking the probes after power-on. Readings are not confirmed yet.":d.ohl?"UG tank motor locked in Auto. The overhead tank did not fill in time. Check the pump, pipe and overhead probes, then clear the lock in Settings.":
 d.oh==3?"Overhead probe fault: top is wet but middle is dry. Check the probes.":
 d.ug==3?"Underground probe fault: top is wet but middle is dry. Check the probes.":
-d.muf?"Municipal pump is locked by a sensor fault.":
-d.mul?"Municipal pump reached its time limit and is locked for this schedule.":"");
+d.muf?"Municipal motor is locked by a sensor fault.":
+d.mul?"Municipal motor reached its time limit and is locked for this schedule.":"");
 E("live").className=""}
 function go(){
 var x=new XMLHttpRequest();x.open("GET","/data");x.timeout=4000;
@@ -445,7 +445,7 @@ static void handleSettingsPage()
     }
     else if (result == "cleared")
     {
-        page += F("<div class='alert ok' role='status'>Motor lock cleared.</div>");
+        page += F("<div class='alert ok' role='status'>UG tank motor lock cleared.</div>");
     }
     else if (result == "range")
     {
@@ -464,12 +464,12 @@ static void handleSettingsPage()
         page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
     }
 
-    page += F("<h2>Longest run time, in minutes</h2><p class='muted'>A pump that runs longer than this is switched off in Auto. Choose 5 to 180.</p><form method='POST' action='/limits'>");
+    page += F("<h2>Longest run time, in minutes</h2><p class='muted'>A motor that runs longer than this is switched off in Auto. Choose 5 to 180.</p><form method='POST' action='/limits'>");
 
     addRuntimeField(
         page,
         "oh",
-        "Motor",
+        "UG tank motor",
         settingsManager.getOHRuntimeMinutes(),
         MIN_RUNTIME_MINUTES,
         MAX_RUNTIME_MINUTES);
@@ -477,12 +477,12 @@ static void handleSettingsPage()
     addRuntimeField(
         page,
         "mun",
-        "Municipal",
+        "Municipal motor",
         settingsManager.getMunicipalRuntimeMinutes(),
         MIN_RUNTIME_MINUTES,
         MAX_RUNTIME_MINUTES);
 
-    page += F("<h2>Wait after power returns, in seconds</h2><p class='muted'>Extra time Auto waits before it can start a pump. 0 means no extra wait. Used the next time the power comes back. Choose 0 to 120.</p>");
+    page += F("<h2>Wait after power returns, in seconds</h2><p class='muted'>Extra time Auto waits before it can start a motor. 0 means no extra wait. Used the next time the power comes back. Choose 0 to 120.</p>");
 
     addRuntimeField(
         page,
@@ -509,19 +509,19 @@ static void handleSettingsPage()
         static_cast<unsigned>(now.minute()),
         static_cast<unsigned>(now.second()));
 
-    page += F("<h2>Date and time</h2><p class='muted'>Municipal schedules follow this clock, so changing it can start or stop the municipal pump in Auto.</p><form method='POST' action='/time'><input class='dt' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
+    page += F("<h2>Date and time</h2><p class='muted'>Municipal schedules follow this clock, so changing it can start or stop the municipal motor in Auto.</p><form method='POST' action='/time'><input class='dt' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
     page += clockText;
     page += F("'><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><button class='btn' style='margin-top:14px'>Save date and time</button></form>");
 
     if (controller.isOHTimeoutLocked())
     {
-        page += F("<h2>Motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the motor can start within seconds of clearing this.</p>");
-        page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The motor may start.')\">");
+        page += F("<h2>UG tank motor is locked</h2><p class='muted'>The overhead tank did not fill in time. Check the pump, pipe and probes first. In Auto, the UG tank motor can start within seconds of clearing this.</p>");
+        page += F("<form method='POST' action='/clear-lock' onsubmit=\"return confirm('Have you checked the pump, pipe and probes? The UG tank motor may start.')\">");
         page += F("<button class='btn danger'>Clear lock</button></form>");
     }
     else
     {
-        page += F("<h2>Motor lock</h2><p class='muted'>Not locked.</p>");
+        page += F("<h2>UG tank motor lock</h2><p class='muted'>Not locked.</p>");
     }
 
     page += F("</body></html>");
@@ -538,18 +538,18 @@ static void handleSettingsPage()
 
 static const char HISTORY_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pump History</title><style>
+<title>Motor History</title><style>
 *{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
 h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
 .alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
 .muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
 .back{display:inline-flex;align-items:center;min-height:44px}
-.sum{display:flex;gap:10px;margin-top:14px}.sum div{flex:1;background:#1b272d;border-radius:10px;padding:14px;font-size:14px;line-height:21px;color:#c4cfd4}
+.sum{display:flex;gap:10px;margin-top:14px}.sum a{flex:1;background:#1b272d;border:2px solid #1b272d;border-radius:10px;padding:12px;font-size:14px;line-height:21px;color:#c4cfd4;text-decoration:none}.sum a.sel{border-color:#7cc8f5;color:#fff}
 .sum b{display:block;font-size:24px;line-height:32px;color:#7cc8f5}
 .run{border-bottom:1px solid #2a373d;padding:11px 0;line-height:1.45}.run div{display:flex;justify-content:space-between;font-weight:600}
 .run span{color:#c4cfd4;font-size:14px}.run .bad{color:#ffb089}.run .on{color:#6fdba4}</style></head><body>
-<a class="back" href="/">Back to status</a><h1>Pump history</h1>)HTML";
+<a class="back" href="/">Back to status</a><h1>Motor history</h1>)HTML";
 
 static void addDuration(
     String &page,
@@ -580,31 +580,31 @@ static const char *stopReasonText(
     switch (record.reason)
     {
         case StopReason::TANK_FULL:
-            return "Tank full";
+            return "tank full";
 
         case StopReason::UG_EMPTY:
-            return "Underground tank empty";
+            return "underground tank empty";
 
         case StopReason::TIME_LIMIT:
-            return "Time limit reached";
+            return "time limit reached";
 
         case StopReason::SENSOR_FAULT:
-            return "Probe fault";
+            return "probe fault";
 
         case StopReason::MODE_CHANGE:
-            return "Mode switched";
+            return "mode switched";
 
         case StopReason::SCHEDULE_END:
-            return "Schedule ended";
+            return "schedule ended";
 
         case StopReason::POWER_CUT:
-            return "Power cut or restart";
+            return "power cut or restart";
 
         case StopReason::RUNNING:
-            return "Running now";
+            return "running now";
 
         default:
-            return "Stopped";
+            return "stopped";
     }
 }
 
@@ -616,52 +616,79 @@ static void handleHistoryPage()
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     };
 
+    static const char *const NAMES[PUMP_COUNT] =
+    {
+        "UG tank motor",
+        "Municipal motor"
+    };
+
+    // Which motor's log to show
+    const uint8_t selected =
+        diagnosticServer.arg("m") == "1"
+            ? 1
+            : 0;
+
+    const PumpId selectedPump =
+        static_cast<PumpId>(selected);
+
     const uint8_t count =
-        historyManager.getCount();
+        historyManager.getCount(selectedPump);
 
     const uint32_t today =
         rtcManager.now().unixtime() / 86400UL;
 
-    uint32_t seconds[2] = {0, 0};
-    uint8_t runs[2] = {0, 0};
-
-    for (uint8_t i = 0; i < count; i++)
-    {
-        const RunRecord record =
-            historyManager.getRecord(i);
-
-        if (record.startTime / 86400UL == today)
-        {
-            const uint8_t pump =
-                static_cast<uint8_t>(record.pump) & 1;
-
-            seconds[pump] += record.durationSeconds;
-            runs[pump]++;
-        }
-    }
-
     String page;
-    page.reserve(2400 + count * 190);
+    page.reserve(2800 + count * 170);
 
     page += FPSTR(HISTORY_HEAD);
     page += F("<div class='sum'>");
 
-    for (uint8_t pump = 0; pump < 2; pump++)
+    // Tap a motor to see its own log.
+    for (uint8_t id = 0; id < PUMP_COUNT; id++)
     {
-        page += pump == 0
-            ? F("<div>Motor today<b>")
-            : F("<div>Municipal today<b>");
+        const PumpId pump = static_cast<PumpId>(id);
 
-        addDuration(page, seconds[pump]);
+        uint32_t seconds = 0;
+        uint8_t runs = 0;
+
+        for (
+            uint8_t i = 0;
+            i < historyManager.getCount(pump);
+            i++)
+        {
+            const RunRecord record =
+                historyManager.getRecord(pump, i);
+
+            if (record.startTime / 86400UL == today)
+            {
+                seconds += record.durationSeconds;
+                runs++;
+            }
+        }
+
+        page += F("<a href='/history?m=");
+        page += String(static_cast<unsigned>(id));
+
+        page += id == selected
+            ? F("' class='sel' aria-current='page'>")
+            : F("'>");
+
+        page += NAMES[id];
+        page += F("<b>");
+
+        addDuration(page, seconds);
 
         page += F("</b>");
-        page += String(static_cast<unsigned>(runs[pump]));
-        page += runs[pump] == 1
-            ? F(" run</div>")
-            : F(" runs</div>");
+        page += String(static_cast<unsigned>(runs));
+
+        page += runs == 1
+            ? F(" run today</a>")
+            : F(" runs today</a>");
     }
 
-    page += F("</div><h2>Latest runs</h2>");
+    page += F("</div><h2>");
+    page += NAMES[selected];
+    page += F(" log</h2>");
 
     if (count == 0)
     {
@@ -671,21 +698,11 @@ static void handleHistoryPage()
     for (uint8_t i = 0; i < count; i++)
     {
         const RunRecord record =
-            historyManager.getRecord(i);
+            historyManager.getRecord(
+                selectedPump,
+                i);
 
         const DateTime start(record.startTime);
-
-        page += record.pump == PumpId::MOTOR
-            ? F("<div class='run'><div>Motor<b>")
-            : F("<div class='run'><div>Municipal<b>");
-
-        // The last minutes before a power cut are not saved.
-        if (record.reason == StopReason::POWER_CUT)
-        {
-            page += F("at least ");
-        }
-
-        addDuration(page, record.durationSeconds);
 
         char startText[40];
 
@@ -699,11 +716,21 @@ static void handleHistoryPage()
             static_cast<unsigned>(start.hour()),
             static_cast<unsigned>(start.minute()));
 
-        page += F("</b></div><span>");
+        page += F("<div class='run'><div>");
         page += startText;
+        page += F("<b>");
+
+        // The last minutes before a power cut are not saved.
+        if (record.reason == StopReason::POWER_CUT)
+        {
+            page += F("at least ");
+        }
+
+        addDuration(page, record.durationSeconds);
+
         page += record.startedInManual
-            ? F(", Manual</span><br><span")
-            : F(", Auto</span><br><span");
+            ? F("</b></div><span>Manual, </span><span")
+            : F("</b></div><span>Auto, </span><span");
 
         if (record.reason == StopReason::RUNNING)
         {
@@ -722,7 +749,7 @@ static void handleHistoryPage()
         page += F("</span></div>");
     }
 
-    page += F("<p class='muted'>Keeps the latest 40 runs of both pumps.</p></body></html>");
+    page += F("<p class='muted'>Keeps the latest 40 runs of each motor.</p></body></html>");
 
     diagnosticServer.sendHeader(
         "Cache-Control",

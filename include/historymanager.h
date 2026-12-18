@@ -27,12 +27,14 @@ struct RunRecord
     // RTC date and time, in seconds since 1970
     uint32_t startTime;
     uint32_t durationSeconds;
-    PumpId pump;
     StopReason reason;
     uint8_t startedInManual;
-    uint8_t reserved;
+    uint8_t reserved[2];
 };
 
+constexpr uint8_t PUMP_COUNT = 2;
+
+// Kept separately for each motor
 constexpr uint8_t MAX_HISTORY_RECORDS = 40;
 
 // Only watches the relays. It never controls them.
@@ -45,11 +47,13 @@ public:
     void update(
         bool manualMode);
 
-    uint8_t getCount() const;
+    uint8_t getCount(
+        PumpId pump) const;
 
     // 0 is the newest run. A run in progress is included,
     // with its time so far.
     RunRecord getRecord(
+        PumpId pump,
         uint8_t index) const;
 
 private:
@@ -63,10 +67,14 @@ private:
         uint8_t startedInManual = 0;
     };
 
-    RunRecord records[MAX_HISTORY_RECORDS];
-    uint8_t count = 0;
+    struct Log
+    {
+        RunRecord records[MAX_HISTORY_RECORDS];
+        uint8_t count = 0;
+        Watch watch;
+    };
 
-    Watch watches[2];
+    Log logs[PUMP_COUNT];
 
     bool previousManualMode = false;
 
@@ -83,7 +91,11 @@ private:
         PumpId pump,
         StopReason reason);
 
-    void save();
+    void load(
+        PumpId pump);
+
+    void save(
+        PumpId pump);
 };
 
 extern HistoryManager historyManager;

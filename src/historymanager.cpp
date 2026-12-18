@@ -15,8 +15,12 @@ namespace
     constexpr char HISTORY_NAMESPACE[] =
         "waterhist";
 
-    constexpr char KEY_RECORDS[] =
-        "runs";
+    // One entry per motor, so the logs never mix.
+    const char *const KEY_RECORDS[PUMP_COUNT] =
+    {
+        "ugRuns",
+        "munRuns"
+    };
 
     // Ignore relay clicks shorter than this.
     constexpr unsigned long MIN_RUN_MS = 3000;
@@ -33,7 +37,19 @@ namespace
 
 void HistoryManager::begin()
 {
-    count = 0;
+    load(PumpId::MOTOR);
+    load(PumpId::MUNICIPAL);
+}
+
+void HistoryManager::load(
+    PumpId pump)
+{
+    const uint8_t id =
+        static_cast<uint8_t>(pump);
+
+    Log &log = logs[id];
+
+    log.count = 0;
 
     Preferences preferences;
 
@@ -47,36 +63,44 @@ void HistoryManager::begin()
 
     const size_t storedSize =
         preferences.getBytesLength(
-            KEY_RECORDS);
+            KEY_RECORDS[id]);
 
     if (
         storedSize > 0 &&
-        storedSize <= sizeof(records) &&
+        storedSize <= sizeof(log.records) &&
         storedSize % sizeof(RunRecord) == 0 &&
         preferences.getBytes(
-            KEY_RECORDS,
-            records,
+            KEY_RECORDS[id],
+            log.records,
             storedSize) == storedSize)
     {
-        count = storedSize / sizeof(RunRecord);
+        log.count = storedSize / sizeof(RunRecord);
     }
 
     preferences.end();
 
     // A run still marked as running was cut off by a power
     // cut or a restart.
-    for (uint8_t i = 0; i < count; i++)
+    for (uint8_t i = 0; i < log.count; i++)
     {
-        if (records[i].reason == StopReason::RUNNING)
+        if (
+            log.records[i].reason ==
+            StopReason::RUNNING)
         {
-            records[i].reason =
+            log.records[i].reason =
                 StopReason::POWER_CUT;
         }
     }
 }
 
-void HistoryManager::save()
+void HistoryManager::save(
+    PumpId pump)
 {
+    const uint8_t id =
+        static_cast<uint8_t>(pump);
+
+    const Log &log = logs[id];
+
     Preferences preferences;
 
     if (!preferences.begin(
@@ -89,12 +113,12 @@ void HistoryManager::save()
     }
 
     const size_t size =
-        count * sizeof(RunRecord);
+        log.count * sizeof(RunRecord);
 
     if (
         preferences.putBytes(
-            KEY_RECORDS,
-            records,
+            KEY_RECORDS[id],
+            log.records,
             size) != size)
     {
         Serial.println(
@@ -126,7 +150,7 @@ void HistoryManager::updatePump(
     bool manualMode)
 {
     Watch &watch =
-        watches[static_cast<uint8_t>(pump)];
+        logs[static_cast<uint8_t>(pump)].watch;
 
     const unsigned long now = millis();
 
@@ -247,91 +271,78 @@ void HistoryManager::storeRun(
     PumpId pump,
     StopReason reason)
 {
-    Watch &watch =
-        watches[static_cast<uint8_t>(pump)];
+    Log &log =
+        logs[static_cast<uint8_t>(pump)];
 
-    int8_t position = -1;
-
-    if (watch.stored)
-    {
-        // Only one run per pump can be in progress.
-        for (uint8_t i = 0; i < count; i++)
-        {
-            if (
-                records[i].pump == pump &&
-                records[i].reason ==
-                    StopReason::RUNNING)
-            {
-                position = i;
-                break;
-            }
-        }
-    }
-
-    if (position < 0)
-    {
-        // Newest first. The oldest run drops off the end.
-        if (count < MAX_HISTORY_RECORDS)
-        {
-            count++;
-        }
-
-        for (uint8_t i = count - 1; i > 0; i--)
-        {
-            records[i] = records[i - 1];
-        }
-
-        position = 0;
-    }
+    Watch &watch = log.watch;
 
     const unsigned long now = millis();
 
-    records[position] =
+    // A run that is already in the log is always the newest
+    // entry for its motor. Otherwise make room at the front,
+    // and let the oldest run drop off the end.
+    if (!watch.stored)
+    {
+        if (log.count < MAX_HISTORY_RECORDS)
+        {
+            log.count++;
+        }
+
+        for (
+            uint8_t i = log.count - 1;
+            i > 0;
+            i--)
+        {
+            log.records[i] = log.records[i - 1];
+        }
+    }
+
+    log.records[0] =
     {
         watch.startTime,
         static_cast<uint32_t>(
             (now - watch.startMillis) / 1000UL),
-        pump,
         reason,
         watch.startedInManual,
-        0
+        {0, 0}
     };
 
     watch.stored = true;
     watch.lastSaveMillis = now;
 
-    save();
+    save(pump);
 }
 
-uint8_t HistoryManager::getCount() const
+uint8_t HistoryManager::getCount(
+    PumpId pump) const
 {
-    return count;
+    return logs[static_cast<uint8_t>(pump)].count;
 }
 
 RunRecord HistoryManager::getRecord(
+    PumpId pump,
     uint8_t index) const
 {
-    if (index >= count)
+    const Log &log =
+        logs[static_cast<uint8_t>(pump)];
+
+    if (index >= log.count)
     {
         return {
             0,
             0,
-            PumpId::MOTOR,
             StopReason::OTHER,
             0,
-            0
+            {0, 0}
         };
     }
 
-    RunRecord record = records[index];
+    RunRecord record = log.records[index];
 
     if (record.reason == StopReason::RUNNING)
     {
         record.durationSeconds =
-            (millis() -
-             watches[static_cast<uint8_t>(
-                         record.pump)]
-                 .startMillis) /
+            (millis() - log.watch.startMillis) /
             1000UL;
     }
 
