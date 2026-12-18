@@ -43,6 +43,20 @@ public:
 
     bool saveRuntimeLimits();
 
+    // Wait after power returns, before AUTO may start a pump
+    uint16_t getAutoStartDelaySeconds() const;
+
+    bool setAutoStartDelaySeconds(
+        uint16_t seconds);
+
+    bool saveAutoStartDelay();
+
+    // OH runtime lock: kept across power cuts and resets
+    bool loadOHTimeoutLock() const;
+
+    bool saveOHTimeoutLock(
+        bool locked);
+
 private:
     MunicipalSchedule schedules[
         MAX_SAVED_MUNICIPAL_SCHEDULES];
@@ -53,9 +67,13 @@ private:
 
     uint16_t municipalRuntimeMinutes = 90;
 
+    uint16_t autoStartDelaySeconds =
+        DEFAULT_AUTO_START_DELAY_S;
+
     bool loadSchedules();
 
     bool loadRuntimeLimits();
+    void loadAutoStartDelay();
 
     bool isScheduleValid(
         const MunicipalSchedule &schedule) const;

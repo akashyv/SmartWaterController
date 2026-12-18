@@ -30,6 +30,14 @@ namespace
     constexpr char KEY_MUNICIPAL_RUNTIME[] =
         "munRunMin";
 
+    // AUTO start delay storage key
+    constexpr char KEY_AUTO_DELAY[] =
+        "autoDelayS";
+
+    // OH runtime lock storage key
+    constexpr char KEY_OH_LOCK[] =
+        "ohLock";
+
     constexpr uint8_t SETTINGS_VERSION = 1;
 
     constexpr uint16_t DEFAULT_OH_RUNTIME_MINUTES =
@@ -120,6 +128,8 @@ bool SettingsManager::begin()
             "Default runtime limits created.");
     }
 
+    loadAutoStartDelay();
+
 
     return true;
 }
@@ -200,21 +210,29 @@ bool SettingsManager::loadSchedules()
         return false;
     }
 
-    scheduleCount = savedCount;
+    // Keep every valid schedule. A power cut while a schedule
+    // was being deleted can leave one empty entry behind, and
+    // that must not erase the others.
+    scheduleCount = 0;
 
     for (
         uint8_t i = 0;
-        i < scheduleCount;
+        i < savedCount;
         i++)
     {
-        if (!isScheduleValid(schedules[i]))
+        if (isScheduleValid(schedules[i]))
+        {
+            schedules[scheduleCount] =
+                schedules[i];
+
+            scheduleCount++;
+        }
+        else
         {
             Serial.print(
-                "Invalid saved schedule: ");
+                "Skipped invalid saved schedule: ");
 
             Serial.println(i + 1);
-
-            return false;
         }
     }
 
@@ -421,6 +439,136 @@ bool SettingsManager::saveRuntimeLimits()
     }
 
     return success;
+}
+
+//==================================================
+// AUTO start delay
+//==================================================
+
+void SettingsManager::loadAutoStartDelay()
+{
+    autoStartDelaySeconds =
+        DEFAULT_AUTO_START_DELAY_S;
+
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            true))
+    {
+        return;
+    }
+
+    // Keeps the default if nothing valid is stored.
+    setAutoStartDelaySeconds(
+        preferences.getUShort(
+            KEY_AUTO_DELAY,
+            DEFAULT_AUTO_START_DELAY_S));
+
+    preferences.end();
+}
+
+uint16_t
+SettingsManager::getAutoStartDelaySeconds() const
+{
+    return autoStartDelaySeconds;
+}
+
+bool SettingsManager::setAutoStartDelaySeconds(
+    uint16_t seconds)
+{
+    if (
+        seconds < MIN_AUTO_START_DELAY_S ||
+        seconds > MAX_AUTO_START_DELAY_S)
+    {
+        return false;
+    }
+
+    autoStartDelaySeconds = seconds;
+
+    return true;
+}
+
+bool SettingsManager::saveAutoStartDelay()
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            false))
+    {
+        Serial.println(
+            "ERROR: Could not open Preferences "
+            "for AUTO start delay.");
+
+        return false;
+    }
+
+    const size_t saved =
+        preferences.putUShort(
+            KEY_AUTO_DELAY,
+            autoStartDelaySeconds);
+
+    preferences.end();
+
+    return saved > 0;
+}
+
+//==================================================
+// OH runtime lock
+//==================================================
+
+bool SettingsManager::loadOHTimeoutLock() const
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            true))
+    {
+        return false;
+    }
+
+    const bool locked =
+        preferences.getBool(
+            KEY_OH_LOCK,
+            false);
+
+    preferences.end();
+
+    return locked;
+}
+
+bool SettingsManager::saveOHTimeoutLock(
+    bool locked)
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            false))
+    {
+        Serial.println(
+            "ERROR: Could not open Preferences "
+            "for OH lock.");
+
+        return false;
+    }
+
+    const size_t saved =
+        preferences.putBool(
+            KEY_OH_LOCK,
+            locked);
+
+    preferences.end();
+
+    if (saved == 0)
+    {
+        Serial.println(
+            "ERROR: OH lock save failed.");
+    }
+
+    return saved > 0;
 }
 
 //==================================================
