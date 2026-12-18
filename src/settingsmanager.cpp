@@ -239,6 +239,15 @@ bool SettingsManager::loadSchedules()
     return true;
 }
 
+void SettingsManager::restoreSavedSchedules()
+{
+    if (!loadSchedules())
+    {
+        Serial.println(
+            "ERROR: Could not reload schedules.");
+    }
+}
+
 //==================================================
 // Schedule saving
 //==================================================
@@ -266,6 +275,17 @@ bool SettingsManager::saveSchedules()
             KEY_SCHEDULES,
             schedules,
             expectedSize);
+
+    // Never store a new count next to an old list.
+    if (savedSize != expectedSize)
+    {
+        preferences.end();
+
+        Serial.println(
+            "ERROR: Schedule save failed.");
+
+        return false;
+    }
 
     const size_t countSaved =
         preferences.putUChar(

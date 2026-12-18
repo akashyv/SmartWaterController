@@ -29,6 +29,9 @@ public:
 
     bool saveSchedules();
 
+    // Goes back to the saved list after a failed change
+    void restoreSavedSchedules();
+
     void printSchedules() const;
 
     uint16_t getOHRuntimeMinutes() const;

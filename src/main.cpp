@@ -287,7 +287,8 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 <div class="row"><span>UG tank motor</span><b id="ohr">-</b></div>
 <div class="row"><span>Municipal motor</span><b id="mur">-</b></div>
 <div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
-<a class="btn alt" href="/history">Motor history</a>
+<a class="btn alt" href="/schedules">Municipal schedules</a>
+<a class="btn alt" style="margin-top:14px" href="/history">Motor history</a>
 <a class="btn" style="margin-top:14px" href="/settings">Settings</a>
 <script>
 var T=["Empty","Normal","Full","Fault"];
@@ -811,6 +812,424 @@ static void handleClearLog()
         "");
 }
 
+//==================================================
+// Web schedules: view, add, edit and delete
+//==================================================
+
+static const char SCHEDULES_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Municipal Schedules</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.back{display:inline-flex;align-items:center;min-height:44px}
+.card{background:#1b272d;border-radius:10px;padding:14px;margin-top:14px}.card h2{margin:0;display:flex;justify-content:space-between;gap:10px}
+.card h2 b{color:#a3b1b8;font-size:15px}.card h2 b.on{color:#6fdba4}
+.times{display:flex;gap:10px;margin-top:12px}.times label{flex:1;min-width:0;font-size:14px;color:#c4cfd4}
+.times input{display:block;width:100%;height:52px;margin-top:4px;border:2px solid #60727b;border-radius:10px;background:#10191d;color:#fff;color-scheme:dark;font:600 18px system-ui,-apple-system,Roboto,Arial,sans-serif;padding:0 10px}
+.use{display:flex;align-items:center;gap:12px;min-height:48px;margin-top:8px}.use input{width:24px;height:24px;margin:0;accent-color:#6fdba4}
+.card .btn{margin-top:8px}.del{background:none;color:#ffb089;border:2px solid #ffb089;margin-top:10px}
+.ok{background:#12402b;color:#c5f2da}</style></head><body>
+<a class="back" href="/">Back to status</a><h1>Municipal schedules</h1>
+<p class="muted">In Auto, the municipal motor can run during these times, every day, until the underground tank is full.</p>)HTML";
+
+// Identifies a schedule by its contents, so an old page
+// cannot change the wrong one after the list has moved.
+static String scheduleKey(
+    const MunicipalSchedule &schedule)
+{
+    char key[16];
+
+    snprintf(
+        key,
+        sizeof(key),
+        "%02u%02u%02u%02u%u",
+        static_cast<unsigned>(schedule.startHour),
+        static_cast<unsigned>(schedule.startMinute),
+        static_cast<unsigned>(schedule.stopHour),
+        static_cast<unsigned>(schedule.stopMinute),
+        schedule.enabled ? 1U : 0U);
+
+    return String(key);
+}
+
+static void addTimeInput(
+    String &page,
+    const char *label,
+    const char *name,
+    uint8_t hour,
+    uint8_t minute)
+{
+    char value[8];
+
+    snprintf(
+        value,
+        sizeof(value),
+        "%02u:%02u",
+        static_cast<unsigned>(hour),
+        static_cast<unsigned>(minute));
+
+    page += F("<label>");
+    page += label;
+    page += F("<input type='time' required name='");
+    page += name;
+    page += F("' value='");
+    page += value;
+    page += F("'></label>");
+}
+
+static void addScheduleFields(
+    String &page,
+    const MunicipalSchedule &schedule)
+{
+    page += F("<div class='times'>");
+
+    addTimeInput(
+        page,
+        "Start",
+        "start",
+        schedule.startHour,
+        schedule.startMinute);
+
+    addTimeInput(
+        page,
+        "Stop",
+        "stop",
+        schedule.stopHour,
+        schedule.stopMinute);
+
+    page += F("</div><label class='use'><input type='checkbox' name='on' value='1'");
+
+    if (schedule.enabled)
+    {
+        page += F(" checked");
+    }
+
+    page += F(">Use this schedule</label>");
+}
+
+static void handleSchedulesPage()
+{
+    const String result = diagnosticServer.arg("r");
+
+    const uint8_t count =
+        settingsManager.getScheduleCount();
+
+    String page;
+    page.reserve(4200 + count * 1000);
+
+    page += FPSTR(SCHEDULES_HEAD);
+
+    if (result == "added")
+    {
+        page += F("<div class='alert ok' role='status'>Schedule added.</div>");
+    }
+    else if (result == "saved")
+    {
+        page += F("<div class='alert ok' role='status'>Schedule saved.</div>");
+    }
+    else if (result == "deleted")
+    {
+        page += F("<div class='alert ok' role='status'>Schedule deleted.</div>");
+    }
+    else if (result == "time")
+    {
+        page += F("<div class='alert' role='status'>Not saved. Enter a start and a stop time that are different.</div>");
+    }
+    else if (result == "changed")
+    {
+        page += F("<div class='alert' role='status'>Nothing was changed, because the list had been updated since you opened it. Here is the latest list.</div>");
+    }
+    else if (result == "full")
+    {
+        page += F("<div class='alert' role='status'>The list is full. Delete a schedule first.</div>");
+    }
+    else if (result == "error")
+    {
+        page += F("<div class='alert' role='status'>Could not save. Nothing was changed.</div>");
+    }
+
+    if (count == 0)
+    {
+        page += F("<p class='muted'><b>No schedules yet.</b> The municipal motor will not run in Auto until you add one.</p>");
+    }
+
+    const int8_t active =
+        municipalController.getActiveScheduleIndex();
+
+    for (uint8_t i = 0; i < count; i++)
+    {
+        const MunicipalSchedule &schedule =
+            settingsManager.getSchedule(i);
+
+        const String number(
+            static_cast<unsigned>(i + 1));
+
+        const String key = scheduleKey(schedule);
+
+        page += F("<div class='card'><h2>Schedule ");
+        page += number;
+
+        if (!schedule.enabled)
+        {
+            page += F("<b>Off</b>");
+        }
+        else if (i == active)
+        {
+            page += F("<b class='on'>Active now</b>");
+        }
+        else
+        {
+            page += F("<b class='on'>On</b>");
+        }
+
+        page += F("</h2><form method='POST' action='/schedule-save'><input type='hidden' name='n' value='");
+        page += number;
+        page += F("'><input type='hidden' name='k' value='");
+        page += key;
+        page += F("'>");
+
+        addScheduleFields(page, schedule);
+
+        page += F("<button class='btn'>Save schedule ");
+        page += number;
+        page += F("</button></form><form method='POST' action='/schedule-delete' onsubmit=\"return confirm('Delete schedule ");
+        page += number;
+        page += F("?')\"><input type='hidden' name='n' value='");
+        page += number;
+        page += F("'><input type='hidden' name='k' value='");
+        page += key;
+        page += F("'><button class='btn del'>Delete schedule ");
+        page += number;
+        page += F("</button></form></div>");
+    }
+
+    if (count < MAX_SAVED_MUNICIPAL_SCHEDULES)
+    {
+        const MunicipalSchedule suggestion =
+        {
+            6,
+            0,
+            6,
+            30,
+            true
+        };
+
+        page += F("<div class='card'><h2>Add a schedule</h2><form method='POST' action='/schedule-add'>");
+
+        addScheduleFields(page, suggestion);
+
+        page += F("<button class='btn'>Add schedule</button></form></div>");
+    }
+    else
+    {
+        page += F("<p class='muted'>You have the maximum of 6 schedules. Delete one to add another.</p>");
+    }
+
+    page += F("<p class='muted'>If the stop time is earlier than the start time, the schedule runs past midnight.</p></body></html>");
+
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "no-store");
+
+    diagnosticServer.send(
+        200,
+        "text/html",
+        page);
+}
+
+static void redirectToSchedules(
+    const char *result)
+{
+    diagnosticServer.sendHeader(
+        "Location",
+        String("/schedules?r=") + result);
+
+    diagnosticServer.send(
+        303,
+        "text/plain",
+        "");
+}
+
+// Accepts HH:MM or HH:MM:SS, which is what a browser time
+// field sends. Seconds are ignored.
+static bool parseClockTime(
+    const String &text,
+    uint8_t &hour,
+    uint8_t &minute)
+{
+    const size_t length = text.length();
+
+    if (length != 5 && length != 8)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < length; i++)
+    {
+        const bool separator = i == 2 || i == 5;
+
+        if (
+            separator
+                ? text[i] != ':'
+                : text[i] < '0' || text[i] > '9')
+        {
+            return false;
+        }
+    }
+
+    hour =
+        (text[0] - '0') * 10 + (text[1] - '0');
+
+    minute =
+        (text[3] - '0') * 10 + (text[4] - '0');
+
+    return hour <= 23 && minute <= 59;
+}
+
+static bool readScheduleForm(
+    MunicipalSchedule &schedule)
+{
+    if (
+        !parseClockTime(
+            diagnosticServer.arg("start"),
+            schedule.startHour,
+            schedule.startMinute) ||
+        !parseClockTime(
+            diagnosticServer.arg("stop"),
+            schedule.stopHour,
+            schedule.stopMinute))
+    {
+        return false;
+    }
+
+    schedule.enabled =
+        diagnosticServer.arg("on") == "1";
+
+    return
+        schedule.startHour != schedule.stopHour ||
+        schedule.startMinute != schedule.stopMinute;
+}
+
+// Finds the schedule that the page was showing.
+static bool findRequestedSchedule(
+    uint8_t &index)
+{
+    const String number = diagnosticServer.arg("n");
+
+    if (
+        number.length() != 1 ||
+        number[0] < '1' ||
+        number[0] > '9')
+    {
+        return false;
+    }
+
+    index = number[0] - '1';
+
+    return
+        index < settingsManager.getScheduleCount() &&
+        scheduleKey(
+            settingsManager.getSchedule(index)) ==
+            diagnosticServer.arg("k");
+}
+
+static void finishScheduleChange(
+    bool changed,
+    const char *successResult)
+{
+    if (
+        !changed ||
+        !settingsManager.saveSchedules())
+    {
+        settingsManager.restoreSavedSchedules();
+
+        redirectToSchedules("error");
+        return;
+    }
+
+    // An OLED screen that was editing a schedule may now point
+    // at a different one, so send it back to the list.
+    if (
+        currentScreen == UIScreen::SCHEDULE_ACTIONS ||
+        currentScreen == UIScreen::SCHEDULE_EDITOR ||
+        currentScreen ==
+            UIScreen::SCHEDULE_SAVE_CONFIRM)
+    {
+        currentScreen = UIScreen::SCHEDULE_LIST;
+    }
+
+    selectedScheduleItem = 0;
+    displayRefreshRequired = true;
+
+    redirectToSchedules(successResult);
+}
+
+static void handleScheduleAdd()
+{
+    MunicipalSchedule schedule;
+
+    if (!readScheduleForm(schedule))
+    {
+        redirectToSchedules("time");
+        return;
+    }
+
+    if (
+        settingsManager.getScheduleCount() >=
+        MAX_SAVED_MUNICIPAL_SCHEDULES)
+    {
+        redirectToSchedules("full");
+        return;
+    }
+
+    finishScheduleChange(
+        settingsManager.addSchedule(schedule),
+        "added");
+}
+
+static void handleScheduleSave()
+{
+    uint8_t index = 0;
+
+    if (!findRequestedSchedule(index))
+    {
+        redirectToSchedules("changed");
+        return;
+    }
+
+    MunicipalSchedule schedule;
+
+    if (!readScheduleForm(schedule))
+    {
+        redirectToSchedules("time");
+        return;
+    }
+
+    finishScheduleChange(
+        settingsManager.setSchedule(
+            index,
+            schedule),
+        "saved");
+}
+
+static void handleScheduleDelete()
+{
+    uint8_t index = 0;
+
+    if (!findRequestedSchedule(index))
+    {
+        redirectToSchedules("changed");
+        return;
+    }
+
+    finishScheduleChange(
+        settingsManager.deleteSchedule(index),
+        "deleted");
+}
+
 static void redirectToSettings(
     const char *result)
 {
@@ -1058,6 +1477,26 @@ static void startWifiDiagnostics()
         "/data",
         HTTP_GET,
         handleStatusData);
+
+    diagnosticServer.on(
+        "/schedules",
+        HTTP_GET,
+        handleSchedulesPage);
+
+    diagnosticServer.on(
+        "/schedule-add",
+        HTTP_POST,
+        handleScheduleAdd);
+
+    diagnosticServer.on(
+        "/schedule-save",
+        HTTP_POST,
+        handleScheduleSave);
+
+    diagnosticServer.on(
+        "/schedule-delete",
+        HTTP_POST,
+        handleScheduleDelete);
 
     diagnosticServer.on(
         "/history",
