@@ -2497,6 +2497,8 @@ if (manualModeActive)
     {
         powerOnDelayDone = true;
 
+        controller.skipNextStartConfirmation();
+
         Serial.println(
             "Power-on checks complete - AUTO control active.");
     }

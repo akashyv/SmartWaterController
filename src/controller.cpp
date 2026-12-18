@@ -78,9 +78,20 @@ void Controller::resetForAuto()
         "OH controller re-armed for AUTO mode");
 }
 
+void Controller::skipNextStartConfirmation()
+{
+    skipStartConfirmation = true;
+}
+
 void Controller::update()
 {
     const unsigned long now = millis();
+
+    // Applies to this one update only, whatever it decides.
+    const bool startImmediately =
+        skipStartConfirmation;
+
+    skipStartConfirmation = false;
 
     const TankState ohState = sensors.getOHState();
     const TankState ugState = sensors.getUGState();
@@ -233,7 +244,11 @@ void Controller::update()
 
         if (startCondition)
         {
-            if (!startPending)
+            if (startImmediately)
+            {
+                startOHFilling();
+            }
+            else if (!startPending)
             {
                 startPending = true;
                 startConditionSince = now;
