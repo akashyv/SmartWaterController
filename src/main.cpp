@@ -5,6 +5,7 @@
 #include "display.h"
 #include "rtcmanager.h"
 #include "relaymanager.h"
+#include "historymanager.h"
 #include "sensors.h"
 #include "controller.h"
 #include "encoder.h"
@@ -267,7 +268,7 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 .tank b{display:block;font-size:30px;line-height:38px;color:#7cc8f5}.tank b.bad{color:#ffb089}
 .row{display:flex;justify-content:space-between;align-items:center;min-height:34px;border-bottom:1px solid #2a373d;font-size:15px}
 .row span{color:#c4cfd4}.row b.on{color:#6fdba4}.row b.off{color:#a3b1b8}.row b.bad{color:#ffb089}
-.old{opacity:.45}[hidden]{display:none}</style></head><body>
+.alt{background:#1b272d;color:#e8eef0;border:2px solid #60727b}.old{opacity:.45}[hidden]{display:none}</style></head><body>
 <div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
 <div class="alert" id="alert" role="status" hidden></div>
 <div id="live" class="old">
@@ -286,7 +287,8 @@ h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{colo
 <div class="row"><span>Motor</span><b id="ohr">-</b></div>
 <div class="row"><span>Municipal</span><b id="mur">-</b></div>
 <div class="row"><span>Wait after power returns</span><b id="wait">-</b></div></div>
-<a class="btn" href="/settings">Settings</a>
+<a class="btn alt" href="/history">Pump history</a>
+<a class="btn" style="margin-top:14px" href="/settings">Settings</a>
 <script>
 var T=["Empty","Normal","Full","Fault"];
 function E(i){return document.getElementById(i)}
@@ -523,6 +525,208 @@ static void handleSettingsPage()
     }
 
     page += F("</body></html>");
+
+    diagnosticServer.send(
+        200,
+        "text/html",
+        page);
+}
+
+//==================================================
+// Web history: past pump runs
+//==================================================
+
+static const char HISTORY_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pump History</title><style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:480px;padding:18px 20px 24px;background:#10191d;color:#e8eef0;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:16px}
+h1{margin:0;font-size:22px}h2{margin:22px 0 2px;font-size:17px;color:#fff}a{color:#e8eef0}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:26px;border:0;border-radius:10px;background:#e8eef0;color:#10191d;font:600 17px system-ui,-apple-system,Roboto,Arial,sans-serif;text-decoration:none}
+.alert{margin-top:16px;padding:14px;border-radius:10px;background:#4a210c;color:#ffd9c2;line-height:1.4}
+.muted{color:#c4cfd4;line-height:1.45;margin:4px 0 12px}
+.back{display:inline-flex;align-items:center;min-height:44px}
+.sum{display:flex;gap:10px;margin-top:14px}.sum div{flex:1;background:#1b272d;border-radius:10px;padding:14px;font-size:14px;line-height:21px;color:#c4cfd4}
+.sum b{display:block;font-size:24px;line-height:32px;color:#7cc8f5}
+.run{border-bottom:1px solid #2a373d;padding:11px 0;line-height:1.45}.run div{display:flex;justify-content:space-between;font-weight:600}
+.run span{color:#c4cfd4;font-size:14px}.run .bad{color:#ffb089}.run .on{color:#6fdba4}</style></head><body>
+<a class="back" href="/">Back to status</a><h1>Pump history</h1>)HTML";
+
+static void addDuration(
+    String &page,
+    uint32_t seconds)
+{
+    if (seconds < 60)
+    {
+        page += String(static_cast<unsigned>(seconds));
+        page += F(" sec");
+        return;
+    }
+
+    const unsigned minutes = seconds / 60;
+
+    if (minutes >= 60)
+    {
+        page += String(minutes / 60);
+        page += F(" hr ");
+    }
+
+    page += String(minutes % 60);
+    page += F(" min");
+}
+
+static const char *stopReasonText(
+    const RunRecord &record)
+{
+    switch (record.reason)
+    {
+        case StopReason::TANK_FULL:
+            return "Tank full";
+
+        case StopReason::UG_EMPTY:
+            return "Underground tank empty";
+
+        case StopReason::TIME_LIMIT:
+            return "Time limit reached";
+
+        case StopReason::SENSOR_FAULT:
+            return "Probe fault";
+
+        case StopReason::MODE_CHANGE:
+            return "Mode switched";
+
+        case StopReason::SCHEDULE_END:
+            return "Schedule ended";
+
+        case StopReason::POWER_CUT:
+            return "Power cut or restart";
+
+        case StopReason::RUNNING:
+            return "Running now";
+
+        default:
+            return "Stopped";
+    }
+}
+
+static void handleHistoryPage()
+{
+    static const char *const MONTHS[] =
+    {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+
+    const uint8_t count =
+        historyManager.getCount();
+
+    const uint32_t today =
+        rtcManager.now().unixtime() / 86400UL;
+
+    uint32_t seconds[2] = {0, 0};
+    uint8_t runs[2] = {0, 0};
+
+    for (uint8_t i = 0; i < count; i++)
+    {
+        const RunRecord record =
+            historyManager.getRecord(i);
+
+        if (record.startTime / 86400UL == today)
+        {
+            const uint8_t pump =
+                static_cast<uint8_t>(record.pump) & 1;
+
+            seconds[pump] += record.durationSeconds;
+            runs[pump]++;
+        }
+    }
+
+    String page;
+    page.reserve(2400 + count * 190);
+
+    page += FPSTR(HISTORY_HEAD);
+    page += F("<div class='sum'>");
+
+    for (uint8_t pump = 0; pump < 2; pump++)
+    {
+        page += pump == 0
+            ? F("<div>Motor today<b>")
+            : F("<div>Municipal today<b>");
+
+        addDuration(page, seconds[pump]);
+
+        page += F("</b>");
+        page += String(static_cast<unsigned>(runs[pump]));
+        page += runs[pump] == 1
+            ? F(" run</div>")
+            : F(" runs</div>");
+    }
+
+    page += F("</div><h2>Latest runs</h2>");
+
+    if (count == 0)
+    {
+        page += F("<p class='muted'>No runs recorded yet. Each run of 3 seconds or more will appear here.</p>");
+    }
+
+    for (uint8_t i = 0; i < count; i++)
+    {
+        const RunRecord record =
+            historyManager.getRecord(i);
+
+        const DateTime start(record.startTime);
+
+        page += record.pump == PumpId::MOTOR
+            ? F("<div class='run'><div>Motor<b>")
+            : F("<div class='run'><div>Municipal<b>");
+
+        // The last minutes before a power cut are not saved.
+        if (record.reason == StopReason::POWER_CUT)
+        {
+            page += F("at least ");
+        }
+
+        addDuration(page, record.durationSeconds);
+
+        char startText[40];
+
+        snprintf(
+            startText,
+            sizeof(startText),
+            "%u %s %u, %02u:%02u",
+            static_cast<unsigned>(start.day()),
+            MONTHS[(start.month() + 11) % 12],
+            static_cast<unsigned>(start.year()),
+            static_cast<unsigned>(start.hour()),
+            static_cast<unsigned>(start.minute()));
+
+        page += F("</b></div><span>");
+        page += startText;
+        page += record.startedInManual
+            ? F(", Manual</span><br><span")
+            : F(", Auto</span><br><span");
+
+        if (record.reason == StopReason::RUNNING)
+        {
+            page += F(" class='on'");
+        }
+        else if (
+            record.reason == StopReason::TIME_LIMIT ||
+            record.reason == StopReason::SENSOR_FAULT ||
+            record.reason == StopReason::POWER_CUT)
+        {
+            page += F(" class='bad'");
+        }
+
+        page += F(">");
+        page += stopReasonText(record);
+        page += F("</span></div>");
+    }
+
+    page += F("<p class='muted'>Keeps the latest 40 runs of both pumps.</p></body></html>");
+
+    diagnosticServer.sendHeader(
+        "Cache-Control",
+        "no-store");
 
     diagnosticServer.send(
         200,
@@ -779,6 +983,11 @@ static void startWifiDiagnostics()
         handleStatusData);
 
     diagnosticServer.on(
+        "/history",
+        HTTP_GET,
+        handleHistoryPage);
+
+    diagnosticServer.on(
         "/settings",
         HTTP_GET,
         handleSettingsPage);
@@ -1029,6 +1238,8 @@ void setup()
     //--------------------------------------------------
     // Wi-Fi diagnostic hotspot
     //--------------------------------------------------
+
+    historyManager.begin();
 
     startWifiDiagnostics();
 
@@ -2529,6 +2740,10 @@ void loop()
     encoderManager.update();
 
     updateOperatingMode();
+
+    // Records pump runs. It never controls the relays.
+    historyManager.update(
+        manualModeActive);
 
     // Keep the read-only diagnostic web page responsive
     // in both AUTO and MANUAL modes.
