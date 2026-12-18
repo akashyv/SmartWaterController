@@ -93,10 +93,13 @@ void MunicipalController::update()
     const TankState ugState =
         sensors.getUGState();
 
+    // Without a trusted clock no schedule can be active.
     const int8_t detectedSchedule =
-        findActiveSchedule(
-            currentTime.hour(),
-            currentTime.minute());
+        rtcManager.isTimeValid()
+            ? findActiveSchedule(
+                  currentTime.hour(),
+                  currentTime.minute())
+            : -1;
 
     //==================================================
     // Active schedule changed

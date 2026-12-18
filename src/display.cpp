@@ -11,6 +11,7 @@
 #include "municipalcontroller.h"
 #include "settingsmanager.h"
 #include "relaymanager.h"
+#include "rtcmanager.h"
 
 // OLED object
 Adafruit_SSD1306 display(
@@ -221,15 +222,26 @@ void Display::showHome(
 
     display.setCursor(0, 10);
 
-    display.printf(
-        "%02u-%02u-%04u",
-        now.day(),
-        now.month(),
-        now.year());
+    if (rtcManager.isTimeValid())
+    {
+        display.printf(
+            "%02u-%02u-%04u",
+            now.day(),
+            now.month(),
+            now.year());
+    }
 
     display.setCursor(82, 10);
 
-    if (activeSchedule >= 0)
+    if (!rtcManager.isTimeValid())
+    {
+        drawMenuRow(
+            10,
+            "SET CLOCK!",
+            "SCHED OFF",
+            true);
+    }
+    else if (activeSchedule >= 0)
     {
         display.print("S");
         display.print(activeSchedule + 1);
@@ -406,7 +418,9 @@ void Display::showMainMenu(
     drawMenuRow(
         43,
         "Settings",
-        nullptr,
+        rtcManager.isTimeValid()
+            ? nullptr
+            : "SET CLOCK",
         selectedItem == 3);
 
     drawMenuRow(
@@ -899,11 +913,22 @@ void Display::showManualMode(
 
     display.setCursor(0, 46);
 
-    display.printf(
-        "DATE %02u-%02u-%04u",
-        now.day(),
-        now.month(),
-        now.year());
+    if (rtcManager.isTimeValid())
+    {
+        display.printf(
+            "DATE %02u-%02u-%04u",
+            now.day(),
+            now.month(),
+            now.year());
+    }
+    else
+    {
+        drawMenuRow(
+            45,
+            "SET CLOCK!",
+            nullptr,
+            true);
+    }
 
     //--------------------------------------------------
     // Menu instruction
@@ -1184,7 +1209,10 @@ void Display::showRTCDiagnostics(
         now.year());
 
     display.setCursor(0, 43);
-    display.println("RTC communication: OK");
+    display.println(
+        rtcManager.isTimeValid()
+            ? "RTC communication: OK"
+            : "STOPPED: SET & CHECK");
 
     display.setCursor(0, 55);
     display.print("Press: Back");
@@ -1257,7 +1285,9 @@ void Display::showSettingsMenu(
         drawMenuRow(
             14 + index * 12,
             items[index],
-            nullptr,
+            index == 0 && !rtcManager.isTimeValid()
+                ? "NOT SET"
+                : nullptr,
             index == selectedItem);
     }
 

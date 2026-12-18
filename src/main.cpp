@@ -411,6 +411,7 @@ static void addMessage(
 static const char STATUS_BODY[] PROGMEM = R"HTML(<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
 <p class="msg bad" id="lost" role="alert" hidden>No connection to the controller. These readings may be old.</p>
 <div id="live" class="old">
+<div class="now warn" id="clk" role="alert" hidden><b>Set the clock</b><span>The clock stopped, so schedules are paused. Set the time, and check the clock battery.</span><a class="btn warnb" href="/settings">Go to clock</a></div>
 <div class="now" id="now" role="status"><b id="h">Reading the tanks</b><span id="s"></span><a class="btn warnb" id="fix" href="/settings" hidden>Go to lock reset</a></div>
 <div class="two"><div class="tank"><i id="ohl"></i><small>Overhead tank</small><b id="oh">-</b></div>
 <div class="tank"><i id="ugl"></i><small>Underground tank</small><b id="ug">-</b></div></div>
@@ -446,7 +447,7 @@ function show(d){
 S("mode",d.man?"Manual mode":"Auto mode");E("time").textContent=d.time;
 var a=say(d);E("now").className="now "+a[0];E("h").textContent=a[1];E("s").textContent=a[2];E("fix").hidden=!d.ohl||!!d.man;
 tank("oh",d.oh);tank("ug",d.ug);motor(0,d.main,d.ms);motor(1,d.mun,d.us);
-S("sch",d.sch?"Active until "+d.till:d.nxt?"Next at "+d.nxt:"None set",d.sch?"on":"");
+E("clk").hidden=!!d.clk;S("sch",!d.clk?"Paused":d.sch?"Active until "+d.till:d.nxt?"Next at "+d.nxt:"None set",!d.clk?"bad":d.sch?"on":"");
 [d.oht,d.ohm,d.ugt,d.ugm].forEach(function(v,i){S("p"+i,v?"Wet":"Dry")});
 lock(0,d.ohl,"Locked","Clear");lock(1,d.ref,"Yes","No");lock(2,d.mul,"Locked","Clear");lock(3,d.muf,"Yes","No");
 E("lost").hidden=true;E("live").className=""}
@@ -479,6 +480,11 @@ static void describeSchedules(
 {
     until[0] = '\0';
     next[0] = '\0';
+
+    if (!rtcManager.isTimeValid())
+    {
+        return;
+    }
 
     const int8_t active =
         municipalController.getActiveScheduleIndex();
@@ -546,14 +552,14 @@ static void handleStatusData()
 
     describeSchedules(now, until, next);
 
-    char json[420];
+    char json[440];
 
     // Tank values: 0 EMPTY, 1 NORMAL, 2 FULL, 3 FAULT.
     // Schedule: 0 means none is active.
     snprintf(
         json,
         sizeof(json),
-        "{\"man\":%d,\"time\":\"%02u:%02u:%02u\","
+        "{\"man\":%d,\"clk\":%d,\"time\":\"%02u:%02u:%02u\","
         "\"oh\":%d,\"oht\":%d,\"ohm\":%d,"
         "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
         "\"main\":%d,\"mun\":%d,\"sch\":%d,"
@@ -561,6 +567,7 @@ static void handleStatusData()
         "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u,"
         "\"ms\":%lu,\"us\":%lu,\"till\":\"%s\",\"nxt\":\"%s\"}",
         manualModeActive ? 1 : 0,
+        rtcManager.isTimeValid() ? 1 : 0,
         static_cast<unsigned>(now.hour()),
         static_cast<unsigned>(now.minute()),
         static_cast<unsigned>(now.second()),
@@ -654,6 +661,48 @@ static void addClearLockCard(
     page += F("<button class='btn warnb'>Clear lock</button></form></section>");
 }
 
+static void addClockCard(
+    String &page,
+    const DateTime &now)
+{
+    char dateText[40];
+    char clockText[24];
+
+    snprintf(
+        dateText,
+        sizeof(dateText),
+        "%02u:%02u, %02u-%02u-%04u",
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.day()),
+        static_cast<unsigned>(now.month()),
+        static_cast<unsigned>(now.year()));
+
+    snprintf(
+        clockText,
+        sizeof(clockText),
+        "%04u-%02u-%02uT%02u:%02u:%02u",
+        static_cast<unsigned>(now.year()),
+        static_cast<unsigned>(now.month()),
+        static_cast<unsigned>(now.day()),
+        static_cast<unsigned>(now.hour()),
+        static_cast<unsigned>(now.minute()),
+        static_cast<unsigned>(now.second()));
+
+    page += F("<form class='card' method='POST' action='/time'><div class='top'><h2>Clock</h2><b>");
+    page += dateText;
+    page += F("</b></div>");
+
+    if (!rtcManager.isTimeValid())
+    {
+        page += F("<p class='bad'>The clock stopped, so schedules are paused. Set the time, and check the clock battery.</p>");
+    }
+
+    page += F("<p class='muted'><span id='cmp'></span> Schedules follow this clock, so changing it can start or stop the municipal motor.</p><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><details><summary>Set it by hand</summary><input class='t' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
+    page += clockText;
+    page += F("'><button class='btn alt'>Save date and time</button></details></form>");
+}
+
 static void handleSettingsPage()
 {
     const String result = diagnosticServer.arg("r");
@@ -698,6 +747,11 @@ static void handleSettingsPage()
         addClearLockCard(page);
     }
 
+    if (!rtcManager.isTimeValid())
+    {
+        addClockCard(page, now);
+    }
+
     page += F("<form class='card' method='POST' action='/limits'><h2>Longest run time, in minutes</h2><p class='muted'>In Auto, a motor that runs longer than this is switched off.</p>");
 
     addRuntimeField(
@@ -728,35 +782,10 @@ static void handleSettingsPage()
 
     page += F("<button class='btn'>Save settings</button></form>");
 
-    char dateText[40];
-    char clockText[24];
-
-    snprintf(
-        dateText,
-        sizeof(dateText),
-        "%02u:%02u, %02u-%02u-%04u",
-        static_cast<unsigned>(now.hour()),
-        static_cast<unsigned>(now.minute()),
-        static_cast<unsigned>(now.day()),
-        static_cast<unsigned>(now.month()),
-        static_cast<unsigned>(now.year()));
-
-    snprintf(
-        clockText,
-        sizeof(clockText),
-        "%04u-%02u-%02uT%02u:%02u:%02u",
-        static_cast<unsigned>(now.year()),
-        static_cast<unsigned>(now.month()),
-        static_cast<unsigned>(now.day()),
-        static_cast<unsigned>(now.hour()),
-        static_cast<unsigned>(now.minute()),
-        static_cast<unsigned>(now.second()));
-
-    page += F("<form class='card' method='POST' action='/time'><div class='top'><h2>Clock</h2><b>");
-    page += dateText;
-    page += F("</b></div><p class='muted'><span id='cmp'></span> Schedules follow this clock, so changing it can start or stop the municipal motor.</p><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><details><summary>Set it by hand</summary><input class='t' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
-    page += clockText;
-    page += F("'><button class='btn alt'>Save date and time</button></details></form>");
+    if (rtcManager.isTimeValid())
+    {
+        addClockCard(page, now);
+    }
 
     page += FPSTR(SETTINGS_SCRIPT);
 
@@ -1233,6 +1262,11 @@ static void handleSchedulesPage()
     beginPage(page, "Municipal schedules");
 
     page += F("<h1>Municipal schedules</h1><p class='muted'>In Auto, the municipal motor can run at these times until the underground tank is full.</p>");
+
+    if (!rtcManager.isTimeValid())
+    {
+        addMessage(page, false, "Schedules are paused because the clock stopped. Set the time in Settings.");
+    }
 
     if (result == "added")
     {
@@ -2383,6 +2417,16 @@ static void startDateTimeEditor()
     editedDay = current.day();
     editedHour = current.hour();
     editedMinute = current.minute();
+
+    // A clock that was reset shows a year such as 2000.
+    if (editedYear < 2024 || editedYear > 2099)
+    {
+        editedYear = 2026;
+        editedMonth = 1;
+        editedDay = 1;
+        editedHour = 0;
+        editedMinute = 0;
+    }
 
     dateTimeEditorStep = 0;
 
@@ -3616,6 +3660,8 @@ void loop()
     //--------------------------------------------------
 
     sensors.update();
+
+    rtcManager.update();
 
     encoderManager.update();
 
