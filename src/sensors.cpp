@@ -84,7 +84,37 @@ static void printSensorFaultDetails(const char *tankName)
     Serial.println();
 }
 
-void Sensors::updateProbe(Probe &probe)
+// The pull-up inside the ESP32 feeds the probes. With it
+// off, the pin is only an input and no current flows.
+void Sensors::setProbePower(bool on)
+{
+    const uint8_t mode =
+        on
+            ? INPUT_PULLUP
+            : INPUT;
+
+    pinMode(ohTop.pin, mode);
+    pinMode(ohMiddle.pin, mode);
+
+    pinMode(ugTop.pin, mode);
+    pinMode(ugMiddle.pin, mode);
+
+    probesPowered = on;
+}
+
+bool Sensors::isCheckingChange() const
+{
+    return
+        !isReady() ||
+        ohTop.rawState != ohTop.stableState ||
+        ohMiddle.rawState != ohMiddle.stableState ||
+        ugTop.rawState != ugTop.stableState ||
+        ugMiddle.rawState != ugMiddle.stableState;
+}
+
+void Sensors::updateProbe(
+    Probe &probe,
+    unsigned long readingTime)
 {
     bool reading = (digitalRead(probe.pin) == LOW);
 
@@ -92,11 +122,11 @@ void Sensors::updateProbe(Probe &probe)
     if (reading != probe.rawState)
     {
         probe.rawState = reading;
-        probe.lastChangeTime = millis();
+        probe.lastChangeTime = readingTime;
     }
 
     // Has the reading been stable long enough?
-    if ((millis() - probe.lastChangeTime) >= SENSOR_DEBOUNCE_MS)
+    if ((readingTime - probe.lastChangeTime) >= SENSOR_DEBOUNCE_MS)
     {
         probe.confirmed = true;
 
@@ -117,11 +147,8 @@ bool Sensors::begin()
     ugTop.pin = UG_TOP_PIN;
     ugMiddle.pin = UG_MIDDLE_PIN;
 
-    pinMode(ohTop.pin, INPUT_PULLUP);
-    pinMode(ohMiddle.pin, INPUT_PULLUP);
-
-    pinMode(ugTop.pin, INPUT_PULLUP);
-    pinMode(ugMiddle.pin, INPUT_PULLUP);
+    setProbePower(true);
+    delay(PROBE_SETTLE_MS);
 
     ohTop.rawState = digitalRead(ohTop.pin) == LOW;
     ohTop.stableState = ohTop.rawState;
@@ -138,6 +165,10 @@ bool Sensors::begin()
     ugMiddle.rawState = digitalRead(ugMiddle.pin) == LOW;
     ugMiddle.stableState = ugMiddle.rawState;
     ugMiddle.lastChangeTime = millis();
+
+    setProbePower(false);
+
+    readingStartTime = millis();
 
     return true;
 }
@@ -160,13 +191,41 @@ void Sensors::update()
         ohMiddle.lastChangeTime = now;
         ugTop.lastChangeTime = now;
         ugMiddle.lastChangeTime = now;
+
+        // A reading in progress must not count as older
+        // than the new start of the check.
+        if (probesPowered)
+        {
+            readingStartTime = now;
+        }
     }
 
-    // Update and debounce all probes.
-    updateProbe(ohTop);
-    updateProbe(ohMiddle);
-    updateProbe(ugTop);
-    updateProbe(ugMiddle);
+    // Switch the probes on, let them settle, read them and
+    // switch them off. The loop keeps running meanwhile.
+    const unsigned long interval =
+        isCheckingChange()
+            ? PROBE_CHECK_INTERVAL_MS
+            : PROBE_READ_INTERVAL_MS;
+
+    if (
+        !probesPowered &&
+        now - readingStartTime >= interval)
+    {
+        readingStartTime = now;
+        setProbePower(true);
+    }
+    else if (
+        probesPowered &&
+        now - readingStartTime >= PROBE_SETTLE_MS)
+    {
+        // Update and debounce all probes.
+        updateProbe(ohTop, readingStartTime);
+        updateProbe(ohMiddle, readingStartTime);
+        updateProbe(ugTop, readingStartTime);
+        updateProbe(ugMiddle, readingStartTime);
+
+        setProbePower(false);
+    }
 
     // Read debounced probe states.
     const bool ohTopWet = ohTop.stableState;
