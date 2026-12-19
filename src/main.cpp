@@ -412,7 +412,7 @@ static void addMessage(
 static const char STATUS_BODY[] PROGMEM = R"HTML(<div class="top"><h1 id="mode">Connecting</h1><span id="time"></span></div>
 <p class="msg bad" id="lost" role="alert" hidden>No connection to the controller. These readings may be old.</p>
 <div id="live" class="old">
-<div class="now warn" id="clk" role="alert" hidden><b>Set the clock</b><span>The clock stopped, so schedules are paused. Set the time, and check the clock battery.</span><a class="btn warnb" href="/settings">Go to clock</a></div>
+<div class="now warn" id="clk" role="alert" hidden><b id="ch">Set the clock</b><span id="cs">The clock stopped, so schedules are paused. Set the time, and check the clock battery.</span><a class="btn warnb" id="cb" href="/settings">Go to clock</a></div>
 <div class="now" id="now" role="status"><b id="h">Reading the tanks</b><span id="s"></span><a class="btn warnb" id="fix" href="/settings" hidden>Go to lock reset</a></div>
 <div class="two"><div class="tank"><i id="ohl"></i><small>Overhead tank</small><b id="oh">-</b></div>
 <div class="tank"><i id="ugl"></i><small>Underground tank</small><b id="ug">-</b></div></div>
@@ -448,7 +448,7 @@ function show(d){
 S("mode",d.man?"Manual mode":"Auto mode");E("time").textContent=d.time;
 var a=say(d);E("now").className="now "+a[0];E("h").textContent=a[1];E("s").textContent=a[2];E("fix").hidden=!d.ohl||!!d.man;
 tank("oh",d.oh);tank("ug",d.ug);motor(0,d.main,d.ms);motor(1,d.mun,d.us);
-E("clk").hidden=!!d.clk;S("sch",!d.clk?"Paused":d.sch?"Active until "+d.till:d.nxt?"Next at "+d.nxt:"None set",!d.clk?"bad":d.sch?"on":"");
+E("clk").hidden=!!d.clk;if(d.noc){E("ch").textContent="Clock not found";E("cs").textContent="Schedules are paused. Check the four wires of the clock module. Manual mode and the UG tank motor still work."}else{E("ch").textContent="Set the clock";E("cs").textContent="The clock stopped, so schedules are paused. Set the time, and check the clock battery."}E("cb").hidden=!!d.noc;S("sch",!d.clk?"Paused":d.sch?"Active until "+d.till:d.nxt?"Next at "+d.nxt:"None set",!d.clk?"bad":d.sch?"on":"");
 [d.oht,d.ohm,d.ugt,d.ugm].forEach(function(v,i){S("p"+i,v?"Wet":"Dry")});
 lock(0,d.ohl,"Locked","Clear");lock(1,d.ref,"Yes","No");lock(2,d.mul,"Locked","Clear");lock(3,d.muf,"Yes","No");
 E("lost").hidden=true;E("live").className=""}
@@ -553,14 +553,14 @@ static void handleStatusData()
 
     describeSchedules(now, until, next);
 
-    char json[440];
+    char json[450];
 
     // Tank values: 0 EMPTY, 1 NORMAL, 2 FULL, 3 FAULT.
     // Schedule: 0 means none is active.
     snprintf(
         json,
         sizeof(json),
-        "{\"man\":%d,\"clk\":%d,\"time\":\"%02u:%02u:%02u\","
+        "{\"man\":%d,\"noc\":%d,\"clk\":%d,\"time\":\"%02u:%02u:%02u\","
         "\"oh\":%d,\"oht\":%d,\"ohm\":%d,"
         "\"ug\":%d,\"ugt\":%d,\"ugm\":%d,"
         "\"main\":%d,\"mun\":%d,\"sch\":%d,"
@@ -568,6 +568,7 @@ static void handleStatusData()
         "\"rdy\":%d,\"ohr\":%u,\"mur\":%u,\"wait\":%u,"
         "\"ms\":%lu,\"us\":%lu,\"till\":\"%s\",\"nxt\":\"%s\"}",
         manualModeActive ? 1 : 0,
+        rtcManager.isFound() ? 0 : 1,
         rtcManager.isTimeValid() ? 1 : 0,
         static_cast<unsigned>(now.hour()),
         static_cast<unsigned>(now.minute()),
@@ -703,7 +704,9 @@ static void addClockCard(
 
     if (!rtcManager.isTimeValid())
     {
-        page += F("<p class='bad'>The clock stopped, so schedules are paused. Set the time, and check the clock battery.</p>");
+        page += rtcManager.isFound()
+            ? F("<p class='bad'>The clock stopped, so schedules are paused. Set the time, and check the clock battery.</p>")
+            : F("<p class='bad'>The clock was not found, so schedules are paused. Check its four wires. The time can be set once it is found.</p>");
     }
 
     page += F("<p class='muted'><span id='cmp'></span> Schedules follow this clock, so changing it can start or stop the municipal motor.</p><button class='btn alt' type='button' onclick='phone()'>Use this phone's time</button><details><summary>Set it by hand</summary><input class='t' id='dt' name='dt' type='datetime-local' step='1' min='2024-01-01T00:00' max='2099-12-31T23:59' aria-label='Date and time' required value='");
@@ -1284,7 +1287,9 @@ static void handleSchedulesPage()
 
     if (!rtcManager.isTimeValid())
     {
-        addMessage(page, false, "Schedules are paused because the clock stopped. Set the time in Settings.");
+        addMessage(page, false, rtcManager.isFound()
+            ? "Schedules are paused because the clock stopped. Set the time in Settings."
+            : "Schedules are paused because the clock was not found. Check its four wires.");
     }
 
     if (result == "added")
@@ -1952,16 +1957,20 @@ void setup()
     // RTC
     //--------------------------------------------------
 
-    if (!rtcManager.begin())
-    {
-        haltStartup(
-            "RTC",
-            "Check RTC power and I2C wiring.");
-    }
+    // A missing clock only pauses schedules. MANUAL and the
+    // UG tank motor do not need it, so startup continues.
+    const bool clockFound = rtcManager.begin();
 
     printComponentStatus(
         "RTC",
-        true);
+        clockFound);
+
+    if (!clockFound)
+    {
+        Serial.println(
+            "Check RTC power and I2C wiring. "
+            "Schedules are paused.");
+    }
 
     //--------------------------------------------------
     // Relay board

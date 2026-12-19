@@ -1,17 +1,32 @@
 #include <Arduino.h>
 
+#include <Wire.h>
+
 #include "rtcmanager.h"
 
 RTCManager rtcManager;
 
 constexpr unsigned long CLOCK_CHECK_INTERVAL_MS = 5000;
 constexpr uint8_t BAD_CHECKS_NEEDED = 2;
+constexpr uint8_t CLOCK_ADDRESS = 0x68;
+
+bool RTCManager::answers()
+{
+    Wire.beginTransmission(CLOCK_ADDRESS);
+
+    return Wire.endTransmission() == 0;
+}
+
+bool RTCManager::isFound() const
+{
+    return found;
+}
 
 // The clock chip remembers that it stopped until the time
 // is set again.
 bool RTCManager::readTimeValid()
 {
-    if (rtc.lostPower())
+    if (!answers() || rtc.lostPower())
     {
         return false;
     }
@@ -28,13 +43,16 @@ bool RTCManager::isTimeValid() const
 
 bool RTCManager::begin()
 {
-    if (!rtc.begin())
+    lastCheckTime = millis();
+    found = rtc.begin();
+
+    if (!found)
     {
+        timeValid = false;
         return false;
     }
 
     timeValid = readTimeValid() || readTimeValid();
-    lastCheckTime = millis();
 
     if (!timeValid)
     {
@@ -62,6 +80,17 @@ void RTCManager::update()
 
     lastCheckTime = millis();
 
+    if (!found)
+    {
+        if (!answers() || !rtc.begin())
+        {
+            return;
+        }
+
+        found = true;
+        Serial.println("Clock found.");
+    }
+
     if (readTimeValid())
     {
         badChecks = 0;
@@ -80,6 +109,12 @@ void RTCManager::update()
         badChecks++;
     }
 
+    if (badChecks >= BAD_CHECKS_NEEDED && !answers())
+    {
+        found = false;
+        Serial.println("WARNING: CLOCK NOT FOUND - check its wires");
+    }
+
     if (timeValid && badChecks >= BAD_CHECKS_NEEDED)
     {
         timeValid = false;
@@ -90,12 +125,20 @@ void RTCManager::update()
 
 DateTime RTCManager::now()
 {
-    return rtc.now();
+    // Without a clock the answer would be random numbers.
+    return found
+        ? rtc.now()
+        : DateTime(2000, 1, 1, 0, 0, 0);
 }
 
 void RTCManager::setDateTime(
     const DateTime &dateTime)
 {
+    if (!found)
+    {
+        return;
+    }
+
     rtc.adjust(dateTime);
 
     badChecks = 0;

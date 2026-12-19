@@ -17,6 +17,10 @@ public:
     // impossible date. Setting the time makes it true.
     bool isTimeValid() const;
 
+    // False while the clock module does not answer at all.
+    // It is looked for again every few seconds.
+    bool isFound() const;
+
     DateTime now();
 
     void setDateTime(
@@ -26,12 +30,14 @@ private:
     RTC_DS3231 rtc;
 
     bool timeValid = false;
+    bool found = false;
 
     // One bad answer may only be noise on the wires.
     uint8_t badChecks = 0;
 
     unsigned long lastCheckTime = 0;
 
+    bool answers();
     bool readTimeValid();
 };
 

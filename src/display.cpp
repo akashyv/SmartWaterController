@@ -237,7 +237,9 @@ void Display::showHome(
     {
         drawMenuRow(
             10,
-            "SET CLOCK!",
+            rtcManager.isFound()
+                ? "SET CLOCK!"
+                : "NO CLOCK!",
             "SCHED OFF",
             true);
     }
@@ -420,7 +422,9 @@ void Display::showMainMenu(
         "Settings",
         rtcManager.isTimeValid()
             ? nullptr
-            : "SET CLOCK",
+            : rtcManager.isFound()
+                ? "SET CLOCK"
+                : "NO CLOCK",
         selectedItem == 3);
 
     drawMenuRow(
@@ -925,7 +929,9 @@ void Display::showManualMode(
     {
         drawMenuRow(
             45,
-            "SET CLOCK!",
+            rtcManager.isFound()
+                ? "SET CLOCK!"
+                : "NO CLOCK! CHECK WIRES",
             nullptr,
             true);
     }
@@ -1212,7 +1218,9 @@ void Display::showRTCDiagnostics(
     display.println(
         rtcManager.isTimeValid()
             ? "RTC communication: OK"
-            : "STOPPED: SET & CHECK");
+            : rtcManager.isFound()
+                ? "STOPPED: SET & CHECK"
+                : "NOT FOUND: CHECK WIRE");
 
     display.setCursor(0, 55);
     display.print("Press: Back");
