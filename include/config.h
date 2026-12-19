@@ -86,19 +86,6 @@ constexpr uint8_t UG_MIDDLE_PIN = 13;
 // Change to around 3000 ms for final installation.
 constexpr uint16_t SENSOR_DEBOUNCE_MS = 3000;
 
-// The probes are powered only for a short reading, because
-// constant current corrodes them in water.
-// Time between the starts of two readings:
-constexpr uint16_t PROBE_READ_INTERVAL_MS = 1000;
-
-// Faster readings while a level change is being confirmed,
-// so waves are not mistaken for a steady level:
-constexpr uint16_t PROBE_CHECK_INTERVAL_MS = 200;
-
-// Time the probes are powered before they are read, so the
-// voltage on long wires can settle:
-constexpr uint16_t PROBE_SETTLE_MS = 5;
-
 // Water-level confirmation
 constexpr uint32_t START_CONFIRM_MS = 1500;
 constexpr uint32_t STOP_CONFIRM_MS  = 1500;
