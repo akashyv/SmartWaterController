@@ -54,6 +54,14 @@ public:
 
     bool saveAutoStartDelay();
 
+    // How long a probe must be steady before it counts
+    uint16_t getProbeTimeSeconds() const;
+
+    bool setProbeTimeSeconds(
+        uint16_t seconds);
+
+    bool saveProbeTime();
+
     // OH runtime lock: kept across power cuts and resets
     bool loadOHTimeoutLock() const;
 
@@ -73,10 +81,14 @@ private:
     uint16_t autoStartDelaySeconds =
         DEFAULT_AUTO_START_DELAY_S;
 
+    uint16_t probeTimeSeconds =
+        DEFAULT_PROBE_TIME_S;
+
     bool loadSchedules();
 
     bool loadRuntimeLimits();
     void loadAutoStartDelay();
+    void loadProbeTime();
 
     bool isScheduleValid(
         const MunicipalSchedule &schedule) const;

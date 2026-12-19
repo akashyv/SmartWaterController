@@ -116,10 +116,11 @@ static bool saveDateTimeSelected = true;
 
 static constexpr uint16_t MIN_RUNTIME_MINUTES = 5;
 static constexpr uint16_t MAX_RUNTIME_MINUTES = 180;
-static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 4;
+static constexpr uint8_t RUNTIME_LIMIT_ITEM_COUNT = 5;
 
 static uint8_t selectedRuntimeLimitItem = 0;
-// 0 = OH runtime, 1 = municipal runtime, 2 = AUTO start delay
+// 0 = OH runtime, 1 = municipal runtime,
+// 2 = AUTO start delay, 3 = probe time
 static uint8_t editedRuntimeType = 0;
 static uint16_t editedRuntimeMinutes = 90;
 static bool saveRuntimeLimitSelected = true;
@@ -630,15 +631,20 @@ static void addRuntimeField(
     const char *label,
     uint16_t value,
     uint16_t minimum,
-    uint16_t maximum)
+    uint16_t maximum,
+    uint8_t step = 5)
 {
+    const String change = String(step);
+
     page += F("<div class='f'><label for='");
     page += id;
     page += F("'>");
     page += label;
     page += F("</label><div class='n'><button type='button' aria-label='Less' onclick=\"step('");
     page += id;
-    page += F("',-5)\">&minus;</button><input type='number' inputmode='numeric' min='");
+    page += F("',-");
+    page += change;
+    page += F(")\">&minus;</button><input type='number' inputmode='numeric' min='");
     page += String(minimum);
     page += F("' max='");
     page += String(maximum);
@@ -650,7 +656,9 @@ static void addRuntimeField(
     page += String(value);
     page += F("'><button type='button' aria-label='More' onclick=\"step('");
     page += id;
-    page += F("',5)\">+</button></div></div>");
+    page += F("',");
+    page += change;
+    page += F(")\">+</button></div></div>");
 }
 
 static void addClearLockCard(
@@ -710,7 +718,7 @@ static void handleSettingsPage()
     const DateTime now = rtcManager.now();
 
     String page;
-    page.reserve(7400);
+    page.reserve(8000);
 
     beginPage(page, "Settings");
 
@@ -730,7 +738,7 @@ static void handleSettingsPage()
     }
     else if (result == "range")
     {
-        addMessage(page, false, "Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait.");
+        addMessage(page, false, "Not saved. Use whole numbers: 5 to 180 minutes for the limits, 0 to 120 seconds for the wait, 1 to 30 seconds for the probe time.");
     }
     else if (result == "badtime")
     {
@@ -779,6 +787,17 @@ static void handleSettingsPage()
         settingsManager.getAutoStartDelaySeconds(),
         MIN_AUTO_START_DELAY_S,
         MAX_AUTO_START_DELAY_S);
+
+    page += F("<h2 style='margin-top:22px'>Probe time</h2><p class='muted'>How long a probe must stay wet or dry before it counts. Shorter reacts faster. Longer ignores more splashes.</p>");
+
+    addRuntimeField(
+        page,
+        "probe",
+        "Time, seconds",
+        settingsManager.getProbeTimeSeconds(),
+        MIN_PROBE_TIME_S,
+        MAX_PROBE_TIME_S,
+        1);
 
     page += F("<button class='btn'>Save settings</button></form>");
 
@@ -1583,6 +1602,7 @@ static void handleSaveLimits()
     uint16_t ohMinutes = 0;
     uint16_t municipalMinutes = 0;
     uint16_t delaySeconds = 0;
+    uint16_t probeSeconds = 0;
 
     if (
         !parseSetting(
@@ -1599,7 +1619,12 @@ static void handleSaveLimits()
             diagnosticServer.arg("wait"),
             MIN_AUTO_START_DELAY_S,
             MAX_AUTO_START_DELAY_S,
-            delaySeconds))
+            delaySeconds) ||
+        !parseSetting(
+            diagnosticServer.arg("probe"),
+            MIN_PROBE_TIME_S,
+            MAX_PROBE_TIME_S,
+            probeSeconds))
     {
         redirectToSettings("range");
         return;
@@ -1614,15 +1639,21 @@ static void handleSaveLimits()
     const uint16_t previousDelay =
         settingsManager.getAutoStartDelaySeconds();
 
+    const uint16_t previousProbe =
+        settingsManager.getProbeTimeSeconds();
+
     settingsManager.setOHRuntimeMinutes(ohMinutes);
     settingsManager.setMunicipalRuntimeMinutes(
         municipalMinutes);
     settingsManager.setAutoStartDelaySeconds(
         delaySeconds);
+    settingsManager.setProbeTimeSeconds(
+        probeSeconds);
 
     const bool saved =
         settingsManager.saveRuntimeLimits() &&
-        settingsManager.saveAutoStartDelay();
+        settingsManager.saveAutoStartDelay() &&
+        settingsManager.saveProbeTime();
 
     if (!saved)
     {
@@ -1632,7 +1663,11 @@ static void handleSaveLimits()
             previousMunicipal);
         settingsManager.setAutoStartDelaySeconds(
             previousDelay);
+        settingsManager.setProbeTimeSeconds(
+            previousProbe);
         settingsManager.saveRuntimeLimits();
+        settingsManager.saveAutoStartDelay();
+        settingsManager.saveProbeTime();
 
         redirectToSettings("error");
         return;
@@ -2100,8 +2135,7 @@ void setup()
 
     Serial.print("Sensor debounce : ");
     Serial.print(
-        SENSOR_DEBOUNCE_MS /
-        1000UL);
+        settingsManager.getProbeTimeSeconds());
     Serial.println(" sec");
 
     Serial.print("OH tank         : ");
@@ -2545,7 +2579,9 @@ static void startRuntimeLimitEditor(uint8_t runtimeType)
             ? settingsManager.getOHRuntimeMinutes()
         : editedRuntimeType == 1
             ? settingsManager.getMunicipalRuntimeMinutes()
-            : settingsManager.getAutoStartDelaySeconds();
+        : editedRuntimeType == 2
+            ? settingsManager.getAutoStartDelaySeconds()
+            : settingsManager.getProbeTimeSeconds();
 
     saveRuntimeLimitSelected = true;
     currentScreen = UIScreen::SETTINGS_LIMIT_EDITOR;
@@ -2566,11 +2602,15 @@ static void adjustRuntimeLimit(int8_t direction)
     const int minimum =
         editedRuntimeType == 2
             ? MIN_AUTO_START_DELAY_S
+        : editedRuntimeType == 3
+            ? MIN_PROBE_TIME_S
             : MIN_RUNTIME_MINUTES;
 
     const int maximum =
         editedRuntimeType == 2
             ? MAX_AUTO_START_DELAY_S
+        : editedRuntimeType == 3
+            ? MAX_PROBE_TIME_S
             : MAX_RUNTIME_MINUTES;
 
     if (newValue < minimum)
@@ -2596,6 +2636,14 @@ static bool saveEditedRuntimeLimit()
             settingsManager.setAutoStartDelaySeconds(
                 editedRuntimeMinutes) &&
             settingsManager.saveAutoStartDelay();
+    }
+
+    if (editedRuntimeType == 3)
+    {
+        return
+            settingsManager.setProbeTimeSeconds(
+                editedRuntimeMinutes) &&
+            settingsManager.saveProbeTime();
     }
 
     bool success =
@@ -3325,6 +3373,10 @@ if (
             {
                 startRuntimeLimitEditor(2);
             }
+            else if (selectedRuntimeLimitItem == 3)
+            {
+                startRuntimeLimitEditor(3);
+            }
             else
             {
                 currentScreen =
@@ -3563,7 +3615,8 @@ case UIScreen::SETTINGS_LIMITS_MENU:
         selectedRuntimeLimitItem,
         settingsManager.getOHRuntimeMinutes(),
         settingsManager.getMunicipalRuntimeMinutes(),
-        settingsManager.getAutoStartDelaySeconds());
+        settingsManager.getAutoStartDelaySeconds(),
+        settingsManager.getProbeTimeSeconds());
     break;
 
 case UIScreen::SETTINGS_LIMIT_EDITOR:
@@ -3573,6 +3626,14 @@ case UIScreen::SETTINGS_LIMIT_EDITOR:
             "POWER WAIT",
             editedRuntimeMinutes,
             "AUTO wait at power on",
+            " sec");
+    }
+    else if (editedRuntimeType == 3)
+    {
+        oled.showRuntimeLimitEditor(
+            "PROBE TIME",
+            editedRuntimeMinutes,
+            "Steady wet or dry for",
             " sec");
     }
     else
@@ -3590,6 +3651,14 @@ case UIScreen::SETTINGS_LIMIT_CONFIRM:
     {
         oled.showRuntimeLimitSaveConfirmation(
             "Power wait",
+            editedRuntimeMinutes,
+            saveRuntimeLimitSelected,
+            " seconds");
+    }
+    else if (editedRuntimeType == 3)
+    {
+        oled.showRuntimeLimitSaveConfirmation(
+            "Probe time",
             editedRuntimeMinutes,
             saveRuntimeLimitSelected,
             " seconds");
@@ -3756,7 +3825,7 @@ if (manualModeActive)
     //--------------------------------------------------
 
     // Hold the pumps off after power returns until every probe
-    // has been steady for SENSOR_DEBOUNCE_MS and the optional
+    // has been steady for the probe time and the optional
     // wait has passed. Runs once per restart.
     static bool powerOnDelayDone = false;
 

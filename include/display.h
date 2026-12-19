@@ -95,7 +95,8 @@ public:
         uint8_t selectedItem,
         uint16_t ohRuntimeMinutes,
         uint16_t municipalRuntimeMinutes,
-        uint16_t autoStartDelaySeconds);
+        uint16_t autoStartDelaySeconds,
+        uint16_t probeTimeSeconds);
 
     void showRuntimeLimitEditor(
         const char *title,

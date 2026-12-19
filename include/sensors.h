@@ -13,7 +13,7 @@ public:
     void update();
 
     // False after power-on until every probe has held a
-    // steady reading for SENSOR_DEBOUNCE_MS.
+    // steady reading for the probe time.
     bool isReady() const;
 
     TankState getOHState();

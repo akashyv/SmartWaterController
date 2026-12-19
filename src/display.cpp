@@ -1398,11 +1398,13 @@ void Display::showRuntimeLimitsMenu(
     uint8_t selectedItem,
     uint16_t ohRuntimeMinutes,
     uint16_t municipalRuntimeMinutes,
-    uint16_t autoStartDelaySeconds)
+    uint16_t autoStartDelaySeconds,
+    uint16_t probeTimeSeconds)
 {
     char ohText[12];
     char municipalText[12];
     char waitText[12];
+    char probeText[12];
 
     snprintf(
         ohText,
@@ -1424,31 +1426,44 @@ void Display::showRuntimeLimitsMenu(
         static_cast<unsigned>(
             autoStartDelaySeconds));
 
+    snprintf(
+        probeText,
+        sizeof(probeText),
+        "%u sec",
+        static_cast<unsigned>(
+            probeTimeSeconds));
+
     startScreen("TIME LIMITS");
 
     drawMenuRow(
-        14,
+        13,
         "UG Motor",
         ohText,
         selectedItem == 0);
 
     drawMenuRow(
-        26,
+        23,
         "Municipal",
         municipalText,
         selectedItem == 1);
 
     drawMenuRow(
-        38,
+        33,
         "Power Wait",
         waitText,
         selectedItem == 2);
 
     drawMenuRow(
-        50,
+        43,
+        "Probe Time",
+        probeText,
+        selectedItem == 3);
+
+    drawMenuRow(
+        53,
         "< Back",
         nullptr,
-        selectedItem == 3);
+        selectedItem == 4);
 
     display.display();
 }

@@ -1,5 +1,6 @@
 #include "sensors.h"
 #include "config.h"
+#include "settingsmanager.h"
 
 Sensors sensors;
 
@@ -96,7 +97,9 @@ void Sensors::updateProbe(Probe &probe)
     }
 
     // Has the reading been stable long enough?
-    if ((millis() - probe.lastChangeTime) >= SENSOR_DEBOUNCE_MS)
+    if (
+        (millis() - probe.lastChangeTime) >=
+        settingsManager.getProbeTimeSeconds() * 1000UL)
     {
         probe.confirmed = true;
 

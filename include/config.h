@@ -82,9 +82,13 @@ constexpr uint8_t UG_MIDDLE_PIN = 13;
 // Controller Timing
 //==================================================
 
-// Keep 300 ms for bench testing.
-// Change to around 3000 ms for final installation.
-constexpr uint16_t SENSOR_DEBOUNCE_MS = 3000;
+// A probe must stay wet or dry for this long before the
+// reading counts. Ignores splashes and loose contacts.
+// Never 0: one splash could then switch a pump.
+// Adjustable from the OLED menu and the web page.
+constexpr uint16_t DEFAULT_PROBE_TIME_S = 3;
+constexpr uint16_t MIN_PROBE_TIME_S = 1;
+constexpr uint16_t MAX_PROBE_TIME_S = 30;
 
 // Water-level confirmation
 constexpr uint32_t START_CONFIRM_MS = 1500;

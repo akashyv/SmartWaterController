@@ -34,6 +34,10 @@ namespace
     constexpr char KEY_AUTO_DELAY[] =
         "autoDelayS";
 
+    // Probe time storage key
+    constexpr char KEY_PROBE_TIME[] =
+        "probeTimeS";
+
     // OH runtime lock storage key
     constexpr char KEY_OH_LOCK[] =
         "ohLock";
@@ -129,6 +133,7 @@ bool SettingsManager::begin()
     }
 
     loadAutoStartDelay();
+    loadProbeTime();
 
 
     return true;
@@ -528,6 +533,79 @@ bool SettingsManager::saveAutoStartDelay()
         preferences.putUShort(
             KEY_AUTO_DELAY,
             autoStartDelaySeconds);
+
+    preferences.end();
+
+    return saved > 0;
+}
+
+//==================================================
+// Probe time
+//==================================================
+
+void SettingsManager::loadProbeTime()
+{
+    probeTimeSeconds =
+        DEFAULT_PROBE_TIME_S;
+
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            true))
+    {
+        return;
+    }
+
+    // Keeps the default if nothing valid is stored.
+    setProbeTimeSeconds(
+        preferences.getUShort(
+            KEY_PROBE_TIME,
+            DEFAULT_PROBE_TIME_S));
+
+    preferences.end();
+}
+
+uint16_t
+SettingsManager::getProbeTimeSeconds() const
+{
+    return probeTimeSeconds;
+}
+
+bool SettingsManager::setProbeTimeSeconds(
+    uint16_t seconds)
+{
+    if (
+        seconds < MIN_PROBE_TIME_S ||
+        seconds > MAX_PROBE_TIME_S)
+    {
+        return false;
+    }
+
+    probeTimeSeconds = seconds;
+
+    return true;
+}
+
+bool SettingsManager::saveProbeTime()
+{
+    Preferences preferences;
+
+    if (!preferences.begin(
+            PREFERENCES_NAMESPACE,
+            false))
+    {
+        Serial.println(
+            "ERROR: Could not open Preferences "
+            "for probe time.");
+
+        return false;
+    }
+
+    const size_t saved =
+        preferences.putUShort(
+            KEY_PROBE_TIME,
+            probeTimeSeconds);
 
     preferences.end();
 
