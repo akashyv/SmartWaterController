@@ -1,0 +1,29 @@
+Qty,Value,References,Package
+1,220uF 25V,C1,CP_Radial_D8.0mm_P3.50mm
+1,1000uF 16V,C2,CP_Radial_D10.0mm_P5.00mm
+9,100nF,C3 C5 C6 C7 C8 C9 C10 C11 C12,C_Disc_D5.0mm_W2.5mm_P5.00mm
+1,10uF,C4,CP_Radial_D5.0mm_P2.00mm
+1,SB540,D1,D_DO-201AD_P15.24mm_Horizontal
+1,P6KE18CA,D2,D_DO-15_P15.24mm_Horizontal
+2,green,D3 D4,LED_D3.0mm
+2,amber,D5 D6,LED_D3.0mm
+1,2A,F1,Fuseholder_Cylinder-5x20mm_Schurter_0031_8201_Horizontal_Open
+1,12V IN,J1,"TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal"
+2,TOP / MID / GND,J2 J3,"TerminalBlock_Phoenix_MKDS-1,5-3-5.08_1x03_P5.08mm_Horizontal"
+1,5V / GND / CH1 / CH2,J4,"TerminalBlock_Phoenix_MKDS-1,5-4-5.08_1x04_P5.08mm_Horizontal"
+1,DS3231,J5,PinHeader_1x04_P2.54mm_Vertical
+1,OLED,J6,PinHeader_1x04_P2.54mm_Vertical
+1,KNOB,J7,PinHeader_1x05_P2.54mm_Vertical
+1,AUTO / MANUAL,J8,PinHeader_1x02_P2.54mm_Vertical
+1,SPARE,J9,PinHeader_1x06_P2.54mm_Vertical
+1,5V to ESP32,JP1,PinHeader_1x02_P2.54mm_Vertical
+1,2N3906,Q1,TO-92_Inline
+1,4.7k,R1,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal
+1,47k,R2,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal
+8,1k,R3 R6 R12 R15 R24 R25 R26 R27,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal
+4,100k,R4 R7 R13 R16,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal
+13,10k,R5 R8 R9 R10 R11 R14 R17 R18 R19 R20 R21 R22 R23,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal
+1,"12V to 5V, 3A module",U1,Module: measure your own part
+1,"ESP32 DevKit, 38 pins",U2,Module: measure your own part
+2,LM393,U3 U4,DIP-8_W7.62mm_Socket
+1,RESTART BUTTON,J10,PinHeader_1x02_P2.54mm_Vertical
